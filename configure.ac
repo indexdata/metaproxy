@@ -46,17 +46,17 @@ if test -z "$YAZPPLIB"; then
 fi
 LIBS="$LIBS -lpthread"
 CPPFLAGS="$YAZPPINC $CPPFLAGS"
-AC_MSG_CHECKING([if YAZ is version 5.35.0 or later])
+AC_MSG_CHECKING([if YAZ is version 5.39.0 or later])
 AC_COMPILE_IFELSE(
 	[AC_LANG_PROGRAM([[#include <yaz/yaz-version.h>]],
                          [[
-#if YAZ_VERSIONL < 0x52300
+#if YAZ_VERSIONL < 0x52700
 #error too old
 #endif
 ]])],
 	[AC_MSG_RESULT([yes])],
 	[AC_MSG_RESULT([no])
-		AC_MSG_ERROR([newer version of YAZ required])]
+		AC_MSG_ERROR([YAZ 5.39.0 or later required])]
 )
 YAZ_DOC
 

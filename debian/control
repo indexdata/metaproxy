@@ -5,7 +5,7 @@ Maintainer: Adam Dickmeiss <adam@indexdata.dk>
 Priority: extra
 Build-Depends: debhelper-compat (= 13),
 	pkg-config,
-	libyaz5-dev (>= 5.35.0),
+	libyaz5-dev (>= 5.39.0),
 	libyazpp7-dev (>= 1.9.0),
 	libxslt1-dev,
 	libboost-dev,
