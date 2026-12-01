@@ -252,6 +252,7 @@ static void convert_npr(yaz_record_conv_t rc,
     Z_NamePlusRecord *npr = records->records[i];
     const char *details = 0;
     mp::wrbuf output_record;
+    mp::wrbuf conversion_error;
     Z_External *r = npr->u.databaseRecord;
     int ret_trans = -1;
     if (npr->which != Z_NamePlusRecord_databaseRecord)
@@ -259,17 +260,18 @@ static void convert_npr(yaz_record_conv_t rc,
     r = npr->u.databaseRecord;
     if (r->which == Z_External_OPAC)
     {
-        ret_trans = yaz_record_conv_opac_record(rc, r->u.opac,
-                                                output_record);
-        details = yaz_record_conv_get_error(rc);
+        ret_trans = yaz_record_conv_opac_record_r(rc, r->u.opac,
+                                                 output_record,
+                                                 conversion_error);
+        details = conversion_error.c_str();
     }
     else if (r->which == Z_External_octet)
     {
         ret_trans =
-            yaz_record_conv_record(
+            yaz_record_conv_record_r(
                 rc, (const char *) r->u.octet_aligned->buf,
-                r->u.octet_aligned->len, output_record);
-        details = yaz_record_conv_get_error(rc);
+                r->u.octet_aligned->len, output_record, conversion_error);
+        details = conversion_error.c_str();
     }
     else
     {
@@ -400,11 +402,12 @@ void yf::RecordTransform::Impl::process(mp::Package &package) const
     Odr_oid *backend_syntax = 0;
 
     int ret_code
-        = yaz_retrieval_request(m_retrieval,
+        = yaz_retrieval_request2(m_retrieval,
                                 input_schema, input_syntax,
                                 &match_schema, &match_syntax,
                                 &rc,
-                                &backend_schema, &backend_syntax);
+                                &backend_schema, &backend_syntax,
+                                odr_getmem(static_cast<ODR>(odr_en)));
     // error handling
     if (ret_code != 0)
     {
