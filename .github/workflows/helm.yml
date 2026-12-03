@@ -23,7 +23,7 @@ jobs:
             chart_base_version: "0.1.0-master.${{ github.run_number }}"
             chart_path: ./chart
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Calculate chart and app version with short SHA
         run: |
