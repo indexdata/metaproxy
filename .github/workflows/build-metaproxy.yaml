@@ -24,13 +24,13 @@ jobs:
       CFLAGS: -g -O2 -Wall
       CXXFLAGS: -g -O2 -Wall
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 1
           submodules: recursive
 
       - name: Clone YAZ
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: indexdata/yaz
           path: yaz
@@ -38,7 +38,7 @@ jobs:
           submodules: recursive
 
       - name: Clone YAZPP
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: indexdata/yazpp
           path: yazpp
