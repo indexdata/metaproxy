@@ -1,5 +1,5 @@
 # Build shared libraries with GCC and test the archive with Clang.
-name: Build metaproxy
+name: Build metaproxy on Ubuntu
 
 on:
   push:

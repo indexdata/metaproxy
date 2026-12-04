@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   # TODO publish for releases
   workflow_run:
-    workflows: ['Build metaproxy']
+    workflows: ['Build metaproxy on Ubuntu']
     types: [completed]
     branches: ['master']
 
