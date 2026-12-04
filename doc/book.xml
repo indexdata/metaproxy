@@ -323,100 +323,138 @@
   <section id="installation.windows">
    <title>Installation on Windows</title>
    <para>
-    Metaproxy has been tested Microsoft
-    <ulink url="&url.vstudio;">Visual Studio</ulink>.
-    2013 (C 12.0).
+    Metaproxy includes an NMAKE makefile for
+    <ulink url="https://visualstudio.microsoft.com/">Microsoft Visual Studio</ulink>.
+    Install Visual Studio 2022 with the <literal>Desktop development with C++</literal>
+    workload and the Windows SDK, and install Git for Windows. Run the build
+    commands below in an <literal>x64 Native Tools Command Prompt for VS 2022</literal>,
+    which sets up the compiler, linker and NMAKE environment.
    </para>
+   <para>
+    The simplest approach is to build YAZ, YAZ++ and Metaproxy side by side
+    using the same compiler, architecture and release configuration. Put the
+    source trees in sibling directories, for example
+    <filename>C:\src\yaz</filename>, <filename>C:\src\yazpp</filename> and
+    <filename>C:\src\metaproxy</filename>. This layout matches the default
+    paths in the Windows makefiles. When cloning from Git, use
+    <literal>--recurse-submodules</literal> for each repository.
+   </para>
+
    <section id="installation.windows.boost">
-    <title>Boost</title>
+    <title>Installing dependencies with vcpkg</title>
     <para>
-     Install Boost with vcpkg as described in
-     <xref linkend="installation.windows.metaproxy"/>. The Windows
-     makefile uses the shared libraries from the selected Windows triplet.
+     YAZ and Metaproxy can share dependencies installed with
+     <ulink url="https://learn.microsoft.com/en-us/vcpkg/consume/classic-mode">vcpkg
+     in classic mode</ulink>. If vcpkg is not already installed, set it up
+     in <filename>C:\vcpkg</filename> to match the makefile defaults:
+     <screen>
+git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
+cd /d C:\vcpkg
+bootstrap-vcpkg.bat
+     </screen>
     </para>
     <para>
-     For more information about installing Boost refer to the
-     <ulink url="&url.boost.getting.started;">getting started</ulink>
-     pages.
+     Install the libraries for all three projects with the
+     <literal>x64-windows</literal> triplet:
+     <screen>
+C:\vcpkg\vcpkg install --triplet x64-windows ^
+  libxml2 libxslt libiconv icu libstemmer ^
+  boost-thread boost-regex boost-date-time boost-algorithm boost-format boost-lexical-cast boost-test
+     </screen>
+     This installs the XML libraries, iconv, ICU and libstemmer needed by
+     YAZ, together with the Boost components used by Metaproxy. YAZ++ needs
+     no additional vcpkg packages. If these dependencies are already
+     installed, proceed directly to the source builds below.
+    </para>
+    <para>
+     Headers, libraries and runtime DLLs are installed under
+     <filename>C:\vcpkg\installed\x64-windows</filename>. The makefiles
+     read these paths directly; <command>vcpkg integrate install</command>
+     is not required. Boost library versions and toolset names are detected
+     from the installed library filenames.
     </para>
    </section>
 
    <section id="installation.windows.libxslt">
-    <title>Libxslt</title>
+    <title>XML libraries</title>
     <para>
-     <ulink url="&url.libxslt;">Libxslt</ulink> can be downloaded
-     for Windows from
-     <ulink url="&url.libxml2.download.windows;">here</ulink>.
-    </para>
-    <para>
-     Libxslt also requires libxml2 to operate.
+     Use the same vcpkg installation of libxml2 and libxslt for YAZ and
+     Metaproxy. Keep <literal>HAVE_LIBXML2=1</literal> and
+     <literal>HAVE_LIBXSLT=1</literal> in YAZ's makefile, because Metaproxy
+     requires YAZ with XSLT support. If vcpkg is installed elsewhere, set
+     <literal>LIBXML2_DIR</literal> and <literal>LIBXSLT_DIR</literal> in
+     both makefiles to the installed triplet directory.
     </para>
    </section>
 
    <section id="installation.windows.yaz">
-    <title>YAZ</title>
+    <title>Building YAZ</title>
     <para>
-     <ulink url="&url.yaz;">YAZ</ulink> can be downloaded
-     for Windows from
-     <ulink url="&url.yaz.download.win32;">here</ulink>.
+     Use <ulink url="&url.yaz;">YAZ</ulink> version 5.39.0 or later.
+     Follow the <ulink url="&url.yaz.install;">YAZ installation manual</ulink>
+     for the Windows build tools, including Tcl and <command>win_bison</command>.
+     Make them available in the Native Tools Command Prompt before building.
+     Check that <literal>ICU_VER</literal> in YAZ's <filename>win\makefile</filename>
+     matches the installed ICU DLL names. If vcpkg is installed elsewhere,
+     also adjust <literal>ICONV_DIR</literal>, <literal>ICU_BASE</literal>
+     and <literal>LIBSTEMMER_DIR</literal> to the installed triplet directory.
+    </para>
+    <para>
+     Build YAZ in release mode for x64:
+     <screen>
+cd /d C:\src\yaz\win
+nmake BARCH=x64 DEBUG=0 CPP=cl
+     </screen>
     </para>
    </section>
 
    <section id="installation.windows.yazplusplus">
-    <title>YAZ++</title>
+    <title>Building YAZ++</title>
     <para>
-     Get <ulink url="&url.yazplusplus;">YAZ++</ulink> as well.
-     Version 1.6.0 or later is required.
-    </para>
-    <para>
-     YAZ++ includes NMAKE makefiles, similar to those found in the
-     YAZ package.
+     Use <ulink url="&url.yazplusplus;">YAZ++</ulink> version 1.9.0 or later.
+     Its makefile needs <command>sed</command> on <envar>PATH</envar> to generate
+     <filename>zoom\zoom.h</filename>. Git for Windows supplies it in
+     <filename>usr\bin</filename> below the Git installation directory.
+     Append that directory to the Native Tools Command Prompt's path so
+     that Microsoft's linker retains precedence over Git's
+     <filename>link.exe</filename>. For the default Git installation:
+     <screen>
+set "PATH=%PATH%;C:\Program Files\Git\usr\bin"
+cd /d C:\src\yazpp\win
+nmake BARCH=x64 DEBUG=0 CPP=cl
+     </screen>
+     The default <literal>YAZ_DIR=..\..\yaz</literal> finds the sibling
+     YAZ source tree and its built libraries.
     </para>
    </section>
 
    <section id="installation.windows.metaproxy">
-    <title>Metaproxy</title>
+    <title>Building Metaproxy</title>
     <para>
-     Metaproxy is shipped with an NMAKE makefile, similar to those found
-     in the YAZ++/YAZ packages. The makefile uses Boost, libxml2 and
-     libxslt installed with
-     <ulink url="https://learn.microsoft.com/en-us/vcpkg/consume/classic-mode">vcpkg
-     in classic mode</ulink>. Install Visual Studio with the
-     <literal>Desktop development with C++</literal> workload, including
-     the Windows SDK, and Git for Windows. The following commands are
-     for a Windows command prompt and install vcpkg in
-     <filename>C:\vcpkg</filename>, matching the makefile defaults:
+     In the same Native Tools Command Prompt, build Metaproxy and check
+     that the executable starts:
      <screen>
-      git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
-      cd /d C:\vcpkg
-      bootstrap-vcpkg.bat
+cd /d C:\src\metaproxy\win
+nmake BARCH=x64 DEBUG=0 CPP=cl
+..\bin\metaproxy.exe -V
+     </screen>
+     The executable is created in <filename>bin\metaproxy.exe</filename>.
+     The makefile copies the runtime DLLs it names into the same directory.
+    </para>
+    <para>
+     The following settings in <filename>win\makefile</filename> can also
+     be overridden on the NMAKE command line. Adjust them if vcpkg, YAZ or
+     YAZ++ is installed elsewhere. For example:
+     <screen>
+nmake BARCH=x64 DEBUG=0 CPP=cl "YAZ_DIR=C:\other\yaz" "YAZPP_DIR=C:\other\yazpp"
      </screen>
     </para>
-    <para>
-     Install Boost and the XML libraries for a 64-bit build:
-     <screen>
-      vcpkg install boost:x64-windows libxml2:x64-windows libxslt:x64-windows
-     </screen>
-     If vcpkg is already installed, run this command from its directory.
-     vcpkg installs these packages and their dependencies under
-     <filename>C:\vcpkg\installed\x64-windows</filename>. The
-     <literal>x64-windows</literal> triplet provides shared libraries.
-     The makefile reads the installation paths directly;
-     <command>vcpkg integrate install</command> is not required.
-    </para>
-    <para>
-     Check the following settings in <filename>win\makefile</filename>,
-     especially if vcpkg, YAZ or YAZ++ is installed elsewhere:
-    </para>
-
     <variablelist>
      <varlistentry><term><literal>DEBUG</literal></term>
       <listitem><para>
-	If set to 1, the software is
-	compiled with debugging libraries (code generation is
-	multi-threaded debug DLL).
-	If set to 0, the software is compiled with release libraries
-	(code generation is multi-threaded DLL).
+        Set to 0 for release libraries (the default, using the multithreaded
+        DLL runtime), or 1 for debug libraries (using the multithreaded debug
+        DLL runtime). Use matching configurations for YAZ, YAZ++ and Metaproxy.
        </para></listitem>
      </varlistentry>
 
@@ -475,32 +513,21 @@
     </variablelist>
 
     <para>
-     Open an x64 Native Tools Command Prompt for Visual Studio, change
-     to the <filename>win</filename> directory in the Metaproxy source
-     tree, and build with:
-     <screen>
-      nmake BARCH=x64
-     </screen>
-     Release mode is the default; use <command>nmake BARCH=x64 DEBUG=1</command>
-     for a debug build. The makefile copies the runtime DLLs it names to
-     Metaproxy's <filename>bin</filename> directory.
+     Before changing architecture or build settings, clean the previous
+     build products in each project's <filename>win</filename> directory.
+     Use the previous <literal>DEBUG</literal> setting to clean the
+     corresponding object directory, for example
+     <command>nmake DEBUG=0 clean</command>, then rebuild YAZ, YAZ++ and
+     Metaproxy in that order with matching settings.
     </para>
     <para>
-     For a 32-bit build, install the same vcpkg packages with
-     <literal>:x86-windows</literal> instead of <literal>:x64-windows</literal>,
-     open an x86 Native Tools Command Prompt, and run
-     <command>nmake BARCH=x86</command>. The default dependency paths then
-     select <filename>C:\vcpkg\installed\x86-windows</filename>.
-    </para>
-
-    <para>
-     After successful compilation you'll find
-     <literal>metaproxy.exe</literal> in the
-     <literal>bin</literal> directory.
+     For a 32-bit build, install the same packages with the
+     <literal>x86-windows</literal> triplet, open an x86 Native Tools
+     Command Prompt, and use <literal>BARCH=x86</literal> for all three
+     builds. The default dependency paths then select
+     <filename>C:\vcpkg\installed\x86-windows</filename>.
     </para>
    </section>
-
-
   </section>
  </chapter>
 
