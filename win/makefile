@@ -24,7 +24,7 @@ YAZ_DIR=..\..\yaz
 YAZPP_DIR=..\..\yazpp
 
 # Boost (vcpkg packages: boost-thread, boost-regex, boost-date-time,
-# boost-algorithm, boost-lexical-cast, boost-test)
+# boost-algorithm, boost-format, boost-lexical-cast, boost-test)
 BOOST=c:\vcpkg\installed\$(BARCH)-windows
 
 # libxml2 + libxslt + associates
@@ -36,7 +36,12 @@ VCPKG_CONFIG=debug
 ZLIB_DLL=zd.dll
 !else
 VCPKG_CONFIG=.
+# Zlib 1.4 uses libz.dll with MSVC; older vcpkg versions used z.dll.
+!if exist("$(LIBXML2_DIR)\bin\libz.dll")
+ZLIB_DLL=libz.dll
+!else
 ZLIB_DLL=z.dll
+!endif
 !endif
 
 BOOST_LIBPATH=$(BOOST)\$(VCPKG_CONFIG)\lib
