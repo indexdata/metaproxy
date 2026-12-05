@@ -134,44 +134,37 @@ LIBXSLT_LIB = \
     "$(LIBXML2_LIBPATH)\libxml2.lib" \
     "$(LIBXSLT_LIBPATH)\libxslt.lib"
 
-COMMON_C_OPTIONS=          \
-  /nologo /W3 /EHsc /FD /c \
-  /D "_CRT_SECURE_NO_DEPRECATE" \
-  /D _SCL_SECURE_NO_WARNINGS \
-  $(YAZ_DEF)               \
-  $(YAZPP_DEF)             \
-  $(BOOST_DEF)             \
-  $(LIBXSLT_DEF)	   \
+COMMON_C_OPTIONS= \
+  /nologo /W3 /EHsc /c \
+  /D "_CRT_SECURE_NO_WARNINGS" \
+  $(YAZ_DEF) \
+  $(YAZPP_DEF) \
+  $(BOOST_DEF)  \
+  $(LIBXSLT_DEF) \
   /D VERSION=\"$(VERSION)\" \
-  /D "_WINDOWS"            \
-  /FR"$(OBJDIR)\\"         \
-  /Fo"$(OBJDIR)\\"         \
-  /Fd"$(OBJDIR)\\" 	   \
+  /Fo"$(OBJDIR)\\" \
+  /Fd"$(OBJDIR)\\" \
   /I"$(ROOTDIR)\include" 
 
-DEBUG_C_OPTIONS=  \
-  /D "_DEBUG"      \
-  /MDd  /Od /Zi /Gm
+DEBUG_C_OPTIONS= \
+  /D "_DEBUG" \
+  /MDd /Od /Zi
 
 RELEASE_C_OPTIONS=  \
-  /D "NDEBUG"        \
+  /D "NDEBUG" \
   /MD /O2
 
 # /W3  = warning level
-# /GX  = Enable exception handling
-# /FD  = Generate file dependencies (what ever they are)
+# /EHsc= Enable exception handling
 # /c   = compile without linking
-# /FR  = Generate browse info (.sbr file that gets combined into .bsc)
 # /Fo  = object file name (or at least path)
 # /Fd  = debug database name (or path)
 # /MD  = Runtime library: Multithread DLL
 # /MDd = Runtime library: Multithread DLL (debug)
 # /Od  = Disable optimising (debug)
 # /O2  = Optimize for speed
-# /Gm  = Minimal rebuild (some cpp class stuff)
 # /Zi  = Program database for debuggers
 # /ZI  = Pgm database with special "edit&continue" stuff - not available in C5
-
 
 ### Linker options
 LINK=link.exe
