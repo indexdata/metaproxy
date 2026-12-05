@@ -24,7 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <unistd.h>
 #endif
 
-#ifdef WIN32
+#ifdef _WIN32
 #include <winsock.h>
 #endif
 
@@ -66,7 +66,7 @@ Timer::Timer(yazpp_1::ISocketObservable *obs,
     obs->addObserver(m_pipe.read_fd(), this);
     obs->maskObserver(this, yazpp_1::SOCKET_OBSERVE_READ);
     obs->timeoutObserver(this, duration);
-#ifdef WIN32
+#ifdef _WIN32
     int r = send(m_pipe.write_fd(), "", 1, 0);
 #else
     int r = write(m_pipe.write_fd(), "", 1);
@@ -84,7 +84,7 @@ void Timer::socketNotify(int event)
     {
         m_data = true;
         char buf[3];
-#ifdef WIN32
+#ifdef _WIN32
         int r = recv(m_pipe.read_fd(), buf, 1, 0);
 #else
         int r = read(m_pipe.read_fd(), buf, 1);

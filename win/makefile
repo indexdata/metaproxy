@@ -144,7 +144,6 @@ COMMON_C_OPTIONS=          \
   $(LIBXSLT_DEF)	   \
   /D VERSION=\"$(VERSION)\" \
   /D "_WINDOWS"            \
-  /D "WIN32"               \
   /FR"$(OBJDIR)\\"         \
   /Fo"$(OBJDIR)\\"         \
   /Fd"$(OBJDIR)\\" 	   \

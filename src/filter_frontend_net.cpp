@@ -754,7 +754,7 @@ void yf::FrontendNet::process(mp::Package &package) const
             }
             return; // do not even attempt to destroy tp or tt
         }
-#ifndef WIN32
+#ifndef _WIN32
         if (m_p->m_stop_signo == SIGUSR1)
         {    /* just stop listeners and cont till all sessions are done*/
             yaz_log(YLOG_LOG, "metaproxy received SIGUSR1");

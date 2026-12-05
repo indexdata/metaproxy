@@ -22,7 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <unistd.h>
 #endif
 
-#ifdef WIN32
+#ifdef _WIN32
 #include <windows.h>
 #include <winsock.h>
 #endif
@@ -153,7 +153,7 @@ void ThreadPoolSocketObserver::socketNotify(int event)
     if (event & SOCKET_OBSERVE_READ)
     {
         char buf[2];
-#ifdef WIN32
+#ifdef _WIN32
         recv(m_p->m_pipe.read_fd(), buf, 1, 0);
 #else
         ssize_t r = read(m_p->m_pipe.read_fd(), buf, 1);
@@ -226,7 +226,7 @@ void ThreadPoolSocketObserver::run(void *p)
         {
             boost::mutex::scoped_lock output_lock(m_p->m_mutex_output_data);
             m_p->m_output.push_back(out);
-#ifdef WIN32
+#ifdef _WIN32
             send(m_p->m_pipe.write_fd(), "", 1, 0);
 #else
             ssize_t r = write(m_p->m_pipe.write_fd(), "", 1);

@@ -42,7 +42,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <unistd.h>
 #endif
 #include <signal.h>
-#ifdef WIN32
+#ifdef _WIN32
 #include <direct.h>
 #include <io.h>
 #include <process.h>
@@ -160,7 +160,7 @@ static int sc_main(
                 " -u id         change uid to id\n"
                 " -w dir        changes working directory to dir\n"
                 " -X            debug mode (no fork/daemon mode)\n"
-#ifdef WIN32
+#ifdef _WIN32
                 " -install      install windows service\n"
                 " -remove       remove windows service\n"
 #endif
@@ -202,7 +202,7 @@ static int sc_main(
             break;
         case 'w':
             if (
-#ifdef WIN32
+#ifdef _WIN32
                 _chdir(arg)
 #else
                 chdir(arg)
@@ -261,7 +261,7 @@ static int sc_main(
     }
     mp::wrbuf base_path;
     const char *last_p = strrchr(fname,
-#ifdef WIN32
+#ifdef _WIN32
                                  '\\'
 #else
                                  '/'

@@ -24,7 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <yazpp/timestat.h>
 #include <metaproxy/package.hpp>
 #include <metaproxy/util.hpp>
-#ifdef WIN32
+#ifdef _WIN32
 #include <windows.h>
 #endif
 
@@ -218,7 +218,7 @@ void yf::Limit::Impl::process(mp::Package &package)
            << reduce
            << " seconds";
         yaz_log(YLOG_LOG, "%s", os.str().c_str());
-#ifdef WIN32
+#ifdef _WIN32
         Sleep(reduce * 1000);
 #else
         sleep(reduce);
