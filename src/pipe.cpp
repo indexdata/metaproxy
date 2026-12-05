@@ -24,7 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <signal.h>
 #include <errno.h>
-#ifdef WIN32
+#ifdef _WIN32
 #include <winsock.h>
 #else
 #include <netinet/in.h>
@@ -74,7 +74,7 @@ using namespace mp;
 
 void Pipe::Rep::close(int &fd)
 {
-#ifdef WIN32
+#ifdef _WIN32
     if (fd != -1)
         ::closesocket(fd);
 #else
@@ -92,7 +92,7 @@ Pipe::Rep::Rep()
 
 bool Pipe::Rep::nonblock(int s)
 {
-#ifdef WIN32
+#ifdef _WIN32
     unsigned long tru = 1;
     if (ioctlsocket(s, FIONBIO, &tru) < 0)
         return false;
@@ -108,7 +108,7 @@ bool Pipe::Rep::nonblock(int s)
 
 Pipe::Pipe(int port_to_use) : m_p(new Rep)
 {
-#ifdef WIN32
+#ifdef _WIN32
     WSADATA wsaData;
     WORD wVersionRequested = MAKEWORD(2, 0);
     if (WSAStartup( wVersionRequested, &wsaData ))
@@ -122,7 +122,7 @@ Pipe::Pipe(int port_to_use) : m_p(new Rep)
         m_p->m_socket = socket(AF_INET, SOCK_STREAM, 0);
         if (m_p->m_socket < 0)
             throw Pipe::Error("could not create socket");
-#ifndef WIN32
+#ifndef _WIN32
         unsigned long one = 1;
         if (setsockopt(m_p->m_socket, SOL_SOCKET, SO_REUSEADDR, (char*)
                        &one, sizeof(one)) < 0)
@@ -157,7 +157,7 @@ Pipe::Pipe(int port_to_use) : m_p(new Rep)
 
         if (connect(m_p->m_fd[1], addr, sizeof(*addr)) < 0)
         {
-#ifdef WIN32
+#ifdef _WIN32
             if (WSAGetLastError() != WSAEWOULDBLOCK)
                 throw Pipe::Error("could not connect to socket");
 #else
@@ -168,7 +168,7 @@ Pipe::Pipe(int port_to_use) : m_p(new Rep)
 
         // server accept
         struct sockaddr caddr;
-#ifdef WIN32
+#ifdef _WIN32
         int caddr_len = sizeof(caddr);
 #else
         socklen_t caddr_len = sizeof(caddr);
@@ -189,7 +189,7 @@ Pipe::Pipe(int port_to_use) : m_p(new Rep)
     }
     else
     {
-#ifndef WIN32
+#ifndef _WIN32
         if (pipe(m_p->m_fd))
             throw Pipe::Error("pipe failed");
         else
@@ -206,7 +206,7 @@ Pipe::~Pipe()
     m_p->close(m_p->m_fd[0]);
     m_p->close(m_p->m_fd[1]);
     m_p->close(m_p->m_socket);
-#ifdef WIN32
+#ifdef _WIN32
     WSACleanup();
 #endif
 }
