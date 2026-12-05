@@ -324,7 +324,7 @@
    <title>Installation on Windows</title>
    <para>
     Metaproxy includes an NMAKE makefile for
-    <ulink url="https://visualstudio.microsoft.com/">Microsoft Visual Studio</ulink>.
+    <ulink url="&url.vstudio;">Microsoft Visual Studio</ulink>.
     Install Visual Studio 2022 with the <literal>Desktop development with C++</literal>
     workload and the Windows SDK, and install Git for Windows. Run the build
     commands below in an <literal>x64 Native Tools Command Prompt for VS 2022</literal>,
