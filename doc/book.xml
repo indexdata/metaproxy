@@ -274,9 +274,14 @@
      cd metaproxy-version
      ./configure
      make
+     make check
      su
      make install
     </screen>
+    <para>
+     Run <command>make check</command> to build and run the test suite
+     before installing Metaproxy.
+    </para>
     <para>
      You may have to tell configure where Boost is installed by supplying
      options <literal>--with-boost</literal> and <literal>--with-boost-toolset</literal>.
@@ -431,15 +436,25 @@ nmake BARCH=x64 DEBUG=0 CPP=cl
    <section id="installation.windows.metaproxy">
     <title>Building Metaproxy</title>
     <para>
-     In the same Native Tools Command Prompt, build Metaproxy and check
-     that the executable starts:
+     In the same Native Tools Command Prompt, build Metaproxy, run the
+     test suite and check that the executable starts:
      <screen>
 cd /d C:\src\metaproxy\win
 nmake BARCH=x64 DEBUG=0 CPP=cl
+nmake BARCH=x64 DEBUG=0 CPP=cl check
 ..\bin\metaproxy.exe -V
      </screen>
      The executable is created in <filename>bin\metaproxy.exe</filename>.
      The makefile copies the runtime DLLs it names into the same directory.
+    </para>
+    <para>
+     The <command>nmake check</command> target builds and runs the test suite,
+     reports the result of each test and returns failure if any test fails.
+     It uses Tcl 8.5 or later, defaulting to <command>tclsh</command> on
+     <envar>PATH</envar>. If the interpreter has a different name or location,
+     supply <literal>TCL</literal> on the NMAKE command line, for example
+     <command>nmake BARCH=x64 DEBUG=0 CPP=cl TCL=tclsh86t check</command>.
+     Use the same build settings and dependency paths as for the build.
     </para>
     <para>
      The following settings in <filename>win\makefile</filename> can also

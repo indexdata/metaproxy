@@ -149,13 +149,13 @@ jobs:
           & nmake /nologo /f makefile BARCH=${{ matrix.arch }} DEBUG=0 CPP=cl "YAZ_DIR=..\..\yaz" all
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Build Metaproxy with NMAKE
+      - name: Build and test Metaproxy with NMAKE
         working-directory: win
         run: |
           $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\${{ matrix.arch }}-windows'
-          & nmake /nologo /f makefile BARCH=${{ matrix.arch }} DEBUG=0 CPP=cl `
+          & nmake /nologo /f makefile BARCH=${{ matrix.arch }} DEBUG=0 CPP=cl "TCL=$env:YAZ_TCL" `
             "YAZ_DIR=..\yaz" "YAZPP_DIR=..\yazpp" `
-            "BOOST=$prefix" "LIBXML2_DIR=$prefix" "LIBXSLT_DIR=$prefix" all
+            "BOOST=$prefix" "LIBXML2_DIR=$prefix" "LIBXSLT_DIR=$prefix" check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Check Metaproxy starts

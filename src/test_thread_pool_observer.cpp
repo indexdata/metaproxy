@@ -19,6 +19,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "config.hpp"
 #include <stdlib.h>
 #include <ctype.h>
+#include <boost/thread/thread.hpp>
+#include <boost/date_time/posix_time/posix_time_types.hpp>
 
 #include <yazpp/pdu-assoc.h>
 #include <yazpp/socket-manager.h>
@@ -62,7 +64,7 @@ public:
 mp::IThreadPoolMsg *My_Msg::handle()
 {
     if (m_val == 7)
-        sleep(1);
+        boost::this_thread::sleep(boost::posix_time::seconds(1));
     return this;
 }
 
