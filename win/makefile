@@ -7,6 +7,9 @@
 # Parameters that we customize often.
 DEBUG=0   # 0 for release, 1 for debug
 
+# Tcl 8.5 or later is used by the test runner.
+TCL=tclsh
+
 # Target architecture: x86 or x64 (as in YAZ's win/makefile)
 !IFNDEF BARCH
 !IFDEF VSCMD_ARG_TGT_ARCH
@@ -57,7 +60,7 @@ default: all
 
 all: dirs config progs
 
-progs: metaproxy # test_pipe does not work
+progs: metaproxy
 NSIS="c:\program files\nsis\makensis.exe"
 
 nsis: all
@@ -96,7 +99,7 @@ metaproxy: $(METAPROXY_PROG)
 test_pipe: $(TEST_PIPE)
 
 ###########################################################
-############### Compiler and linker options 
+############### Compiler and linker options
 ###########################################################
 
 !if $(DEBUG)
@@ -144,7 +147,7 @@ COMMON_C_OPTIONS= \
   /D VERSION=\"$(VERSION)\" \
   /Fo"$(OBJDIR)\\" \
   /Fd"$(OBJDIR)\\" \
-  /I"$(ROOTDIR)\include" 
+  /I"$(ROOTDIR)\include"
 
 DEBUG_C_OPTIONS= \
   /D "_DEBUG" \
@@ -172,25 +175,25 @@ LINK=link.exe
 LINK_LIBS=kernel32.lib user32.lib gdi32.lib advapi32.lib uuid.lib \
           wsock32.lib  advapi32.lib \
           $(YAZ_LIB) $(YAZPP_LIB) $(ICONV_LIB) $(LIBXSLT_LIB) \
-	  $(BOOST_LIB) 
+	  $(BOOST_LIB)
 
 COMMON_LNK_OPTIONS= /nologo /subsystem:windows /incremental:no
 
-DEBUG_LNK_OPTIONS= /debug 
+DEBUG_LNK_OPTIONS= /debug
 
 RELEASE_LNK_OPTIONS=
 
-DLL_LINK_OPTIONS= /dll  
-PROG_LINK_OPTIONS = /subsystem:console  
+DLL_LINK_OPTIONS= /dll
+PROG_LINK_OPTIONS = /subsystem:console
 
 # Final opt variables
 !if $(DEBUG)
 COPT=   $(COMMON_C_OPTIONS)   $(DEBUG_C_OPTIONS)
 RCOPT=  $(COMMON_RC_OPTIONS)  $(DEBUG_RC_OPTIONS)
-LNKOPT= $(COMMON_LNK_OPTIONS) $(DEBUG_LNK_OPTIONS) 
+LNKOPT= $(COMMON_LNK_OPTIONS) $(DEBUG_LNK_OPTIONS)
 
 !else
-COPT=   $(COMMON_C_OPTIONS)   $(RELEASE_C_OPTIONS) 
+COPT=   $(COMMON_C_OPTIONS)   $(RELEASE_C_OPTIONS)
 RCOPT=  $(COMMON_RC_OPTIONS)  $(RELEASE_RC_OPTIONS)
 LNKOPT= $(COMMON_LNK_OPTIONS) $(RELEASE_LNK_OPTIONS)
 !endif
@@ -202,61 +205,60 @@ LNKOPT= $(COMMON_LNK_OPTIONS) $(RELEASE_LNK_OPTIONS)
 PROJECT_DLL_OBJS = \
 	$(OBJDIR)\factory_filter.obj \
 	$(OBJDIR)\factory_static.obj \
-        $(OBJDIR)\filter.obj \
+    $(OBJDIR)\filter.obj \
 	$(OBJDIR)\filter_auth_simple.obj \
-        $(OBJDIR)\filter_backend_test.obj \
-        $(OBJDIR)\filter_bounce.obj \
-        $(OBJDIR)\filter_cql_rpn.obj \
+    $(OBJDIR)\filter_backend_test.obj \
+    $(OBJDIR)\filter_bounce.obj \
+    $(OBJDIR)\filter_cql_rpn.obj \
 	$(OBJDIR)\filter_frontend_net.obj \
 	$(OBJDIR)\filter_http_client.obj \
 	$(OBJDIR)\filter_http_file.obj \
 	$(OBJDIR)\filter_http_rewrite.obj \
 	$(OBJDIR)\filter_http_rewrite1.obj \
-        $(OBJDIR)\filter_limit.obj \
-        $(OBJDIR)\filter_load_balance.obj \
-        $(OBJDIR)\filter_log.obj \
+    $(OBJDIR)\filter_limit.obj \
+    $(OBJDIR)\filter_load_balance.obj \
+    $(OBJDIR)\filter_log.obj \
 	$(OBJDIR)\filter_multi.obj \
 	$(OBJDIR)\filter_present_chunk.obj \
 	$(OBJDIR)\filter_query_rewrite.obj \
-        $(OBJDIR)\filter_record_transform.obj \
-        $(OBJDIR)\filter_sd_remove.obj \
-        $(OBJDIR)\filter_session_shared.obj \
-        $(OBJDIR)\filter_sort.obj \
-        $(OBJDIR)\filter_sru_to_z3950.obj \
-        $(OBJDIR)\filter_template.obj \
-        $(OBJDIR)\filter_virt_db.obj \
-        $(OBJDIR)\filter_z3950_client.obj \
-        $(OBJDIR)\filter_zeerex_explain.obj \
-        $(OBJDIR)\filter_zoom.obj \
+    $(OBJDIR)\filter_record_transform.obj \
+    $(OBJDIR)\filter_sd_remove.obj \
+    $(OBJDIR)\filter_session_shared.obj \
+    $(OBJDIR)\filter_sort.obj \
+    $(OBJDIR)\filter_sru_to_z3950.obj \
+	$(OBJDIR)\filter_template.obj \
+	$(OBJDIR)\filter_virt_db.obj \
+    $(OBJDIR)\filter_z3950_client.obj \
+    $(OBJDIR)\filter_zeerex_explain.obj \
+    $(OBJDIR)\filter_zoom.obj \
 	$(OBJDIR)\gduutil.obj \
 	$(OBJDIR)\html_parser.obj \
 	$(OBJDIR)\origin.obj \
 	$(OBJDIR)\package.obj \
 	$(OBJDIR)\pipe.obj \
 	$(OBJDIR)\plainfile.obj \
-        $(OBJDIR)\router_chain.obj \
-        $(OBJDIR)\router_flexml.obj \
-        $(OBJDIR)\router_xml.obj \
-        $(OBJDIR)\session.obj \
-        $(OBJDIR)\sru_util.obj \
+    $(OBJDIR)\router_chain.obj \
+    $(OBJDIR)\router_flexml.obj \
+    $(OBJDIR)\router_xml.obj \
+    $(OBJDIR)\session.obj \
+    $(OBJDIR)\sru_util.obj \
 	$(OBJDIR)\thread_pool_observer.obj \
-        $(OBJDIR)\torus.obj \
-        $(OBJDIR)\url_recipe.obj \
-        $(OBJDIR)\util.obj \
-        $(OBJDIR)\xmlutil.obj 
+    $(OBJDIR)\torus.obj \
+    $(OBJDIR)\url_recipe.obj \
+    $(OBJDIR)\util.obj \
+    $(OBJDIR)\xmlutil.obj
 
 METAPROXY_OBJS = $(OBJDIR)\metaproxy_prog.obj
-TEST_PIPE_OBJS = $(OBJDIR)\test_pipe.obj
 
 ###########################################################
-############### Compiling 
+############### Compiling
 ###########################################################
 
 # Note: This defines where to look for the necessary
 # source files. Funny way of doing it, but it works.
 
 {$(SRCDIR)}.cpp{$(OBJDIR)}.obj:
-	$(CPP) $(COPT) $< 
+	$(CPP) $(COPT) $<
 
 ###########################################################
 ############### Resources
@@ -264,7 +266,7 @@ TEST_PIPE_OBJS = $(OBJDIR)\test_pipe.obj
 
 ### The RC compiler (resource files)
 RSC=rc.exe
-COMMON_RC_OPTIONS= /l 0x406 /i"$(ROOTDIR)" 
+COMMON_RC_OPTIONS= /l 0x406 /i"$(ROOTDIR)"
 DEBUG_RC_OPTIONS=/d "_DEBUG"
 RELEASE_RC_OPTIONS=/d "NDEBUG"
 
@@ -278,7 +280,7 @@ RSOPT=/d_NDEBUG
 !endif
 
 $(PROJECT_RES): $(PROJECT_RC)
-	$(RSC) $(RSOPT) /fo"$(PROJECT_RES)" $(PROJECT_RC) 
+	$(RSC) $(RSOPT) /fo"$(PROJECT_RES)" $(PROJECT_RC)
 
 ###########################################################
 ############### Linking
@@ -291,7 +293,7 @@ $(METAPROXY_PROG) : "$(BINDIR)" $(METAPROXY_OBJS) $(PROJECT_DLL_OBJS)
 		$(LINK_LIBS) \
 		$(METAPROXY_OBJS) \
 		$(PROJECT_DLL_OBJS) \
-		/out:$(METAPROXY_PROG) 
+		/out:$(METAPROXY_PROG)
 	copy "$(YAZ_DIR)\bin\$(YAZD).dll" $(BINDIR)
 	copy "$(YAZPP_DIR)\bin\$(YAZPPD).dll" $(BINDIR)
 	copy "$(LIBXML2_BINPATH)\$(ZLIB_DLL)" $(BINDIR)
@@ -299,15 +301,6 @@ $(METAPROXY_PROG) : "$(BINDIR)" $(METAPROXY_OBJS) $(PROJECT_DLL_OBJS)
 	copy "$(LIBXML2_BINPATH)\libxml2.dll" $(BINDIR)
 	copy "$(LIBXSLT_BINPATH)\libxslt.dll" $(BINDIR)
 	copy "$(BOOST_BINPATH)\boost_*.dll" $(BINDIR)
-
-$(TEST_PIPE) : "$(BINDIR)" $(TEST_PIPE_OBJS) $(PROJECT_DLL_OBJS)
-	$(LINK) \
-		$(LNKOPT) \
-		$(PROG_LINK_OPTIONS) \
-		$(LINK_LIBS) \
-		$(PROJECT_DLL_OBJS) \
-		$(TEST_PIPE_OBJS) \
-		/out:$(TEST_PIPE)
 
 ############## clean
 clean:
@@ -322,3 +315,4 @@ dirs: $(OBJDIR) $(WINDIR) $(LIBDIR) $(BINDIR) $(TMPDIR)
 $(OBJDIR) $(WINDIR) $(LIBDIR) $(BINDIR) $(TMPDIR):
 	if not exist "$@/$(NUL)" mkdir "$@"
 
+!include "$(WINDIR)\tests.mak"

@@ -111,7 +111,12 @@ BOOST_AUTO_TEST_CASE(test_filter_frontend_net_3)
     mp::filter::FrontendNet filter_front;
 
     std::vector<std::string> ports;
+#ifdef _WIN32
+    // YAZ does not support Unix-domain sockets on Windows.
+    ports.insert(ports.begin(), "tcp:127.0.0.1:0");
+#else
     ports.insert(ports.begin(), "unix:socket");
+#endif
     filter_front.set_ports(ports);
     filter_front.set_listen_duration(1); // listen a short time only
     router.append(filter_front);
