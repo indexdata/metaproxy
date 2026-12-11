@@ -19,6 +19,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "config.hpp"
 #include <iostream>
 #include <stdlib.h>
+#include <string.h>
 
 #include "filter_session_shared.hpp"
 #include <metaproxy/util.hpp>
@@ -30,6 +31,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <boost/thread/condition.hpp>
 
 #include <yaz/diagbib1.h>
+#include <libxml/parser.h>
 
 #define BOOST_TEST_MAIN
 #define BOOST_TEST_DYN_LINK
@@ -163,14 +165,41 @@ struct Search {
     }
 };
 
+// Signals search_entered when a search passes on its way to
+// session_shared.
+class FilterProbe: public mp::filter::Base {
+public:
+    mutable Flag search_entered;
+    void process(mp::Package &package) const {
+        Z_GDU *gdu = package.request().get();
+        if (gdu && gdu->which == Z_GDU_Z3950 &&
+            gdu->u.z3950->which == Z_APDU_searchRequest)
+            search_entered.set();
+        package.move();
+    }
+    void configure(const xmlNode *ptr, bool test_only, const char *path) {}
+};
+
 // A search that matches a set on a busy backend waits for that
 // backend. If the backend fails and is removed instead of released,
-// the search must still go on.
-BOOST_AUTO_TEST_CASE( test_filter_session_shared_removed_while_waiting )
+// the search must still go on, also when the backends were at
+// their limit before the removal.
+static void removed_while_waiting(const char *config)
 {
+    // The router and backend outlive ss: when ss goes, it closes its
+    // cached backends through them.
+    FilterBackend backend;
+    FilterProbe probe;
     mp::RouterChain router;
     mp::filter::SessionShared ss;
-    FilterBackend backend;
+    if (config)
+    {
+        xmlDocPtr doc = xmlParseMemory(config, strlen(config));
+        BOOST_REQUIRE(doc);
+        ss.configure(xmlDocGetRootElement(doc), true, 0);
+        xmlFreeDoc(doc);
+    }
+    router.append(probe);
     router.append(ss);
     router.append(backend);
 
@@ -185,11 +214,15 @@ BOOST_AUTO_TEST_CASE( test_filter_session_shared_removed_while_waiting )
     boost::thread t1(present);
     BOOST_REQUIRE(backend.present_entered.wait(10));
 
-    // c searches the same; it finds a's set on the busy backend
+    // c searches the same; it finds a's set on the busy backend.
+    // session_shared offers no signal for the wait itself, so give
+    // the search, which has reached session_shared, time to get
+    // there.
     Flag search_done;
     Odr_int hits = -2;
     Search s = { router, c, search_done, hits };
     boost::thread t2(s);
+    BOOST_REQUIRE(probe.search_entered.wait(10));
     boost::this_thread::sleep(boost::posix_time::milliseconds(300));
     BOOST_CHECK(!search_done.wait(0));
 
@@ -212,6 +245,17 @@ BOOST_AUTO_TEST_CASE( test_filter_session_shared_removed_while_waiting )
 
     close_session(router, a);
     close_session(router, c);
+}
+
+BOOST_AUTO_TEST_CASE( test_filter_session_shared_removed_while_waiting )
+{
+    removed_while_waiting(0);
+}
+
+BOOST_AUTO_TEST_CASE( test_filter_session_shared_removed_at_limit )
+{
+    removed_while_waiting(
+        "<filter type=\"session_shared\"><session max=\"1\"/></filter>");
 }
 
 /*
