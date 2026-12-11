@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <boost/algorithm/string.hpp>
 
 #include <map>
+#include <vector>
 #include <stdlib.h>
 
 namespace mp = metaproxy_1;
@@ -159,6 +160,11 @@ void yf::HttpRewrite::process(mp::Package & package) const
                                                      "Content-Type"),
                                 &hreq->content_buf, &hreq->content_len,
                                 vars, skip_list);
+        // The body may have a new length. A request is encoded with
+        // its Content-Length header if it has one, so remove it, and
+        // the length of the body is used.
+        while (z_HTTP_header_remove(&hreq->headers, "Content-Length"))
+            ;
         package.request() = gdu;
     }
     package.move();
@@ -582,31 +588,46 @@ bool yf::HttpRewrite::Rule::test_patterns(
     std::string::const_iterator start, end;
     start = txt.begin();
     end = txt.end();
+    // The next match of each pattern, kept while it is ahead of start.
+    // Searching every pattern again after each replacement made the
+    // rewrite quadratic in the length of the text. Searches after the
+    // beginning see the text before them (match_prev_avail), so a kept
+    // match, or a search that found none, is what a new search from
+    // start would give.
+    size_t no = replace_list.size();
+    std::vector<boost::smatch> next(no);
+    std::vector<bool> searched(no, false);
+    std::vector<bool> found(no, false);
     while (1)
     {
         std::list<Replace>::iterator bit = replace_list.end();
-        boost::smatch bwhat;
-        bool match_one = false;
+        size_t bi = 0;
         {
             std::list<Replace>::iterator it = replace_list.begin();
-            for (; it != replace_list.end(); it++)
+            for (size_t i = 0; it != replace_list.end(); it++, i++)
             {
                 if (it->start_anchor && !first)
                     continue;
-                boost::smatch what;
-                if (regex_search(start, end, what, it->re))
+                if (!searched[i] || (found[i] && next[i][0].first < start))
                 {
-                    if (!match_one || what[0].first < bwhat[0].first)
-                    {
-                        bwhat = what;
-                        bit = it;
-                    }
-                    match_one = true;
+                    boost::match_flag_type flags = boost::match_default;
+                    if (start != txt.begin())
+                        flags |= boost::match_prev_avail;
+                    found[i] = regex_search(start, end, next[i], it->re,
+                                            flags);
+                    searched[i] = true;
+                }
+                if (found[i] && (bit == replace_list.end() ||
+                                 next[i][0].first < next[bi][0].first))
+                {
+                    bit = it;
+                    bi = i;
                 }
             }
-            if (!match_one)
+            if (bit == replace_list.end())
                 break;
         }
+        const boost::smatch &bwhat = next[bi];
         first = false;
         replaces = true;
         size_t i;
@@ -654,6 +675,13 @@ bool yf::HttpRewrite::Rule::test_patterns(
             out.append(rvalue);
         }
         start = bwhat[0].second; //move search forward
+        if (bwhat[0].first == bwhat[0].second)
+        {
+            // An empty match: go past a character, or it is found again
+            if (start == end)
+                break;
+            out += *start++;
+        }
     }
     out.append(start, end);
     txt = out;
