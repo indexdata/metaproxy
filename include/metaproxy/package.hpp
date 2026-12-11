@@ -90,6 +90,10 @@ namespace metaproxy_1 {
         typedef boost::shared_ptr<PackageLogger> PackageLoggerPtr;
 
     private:
+        // A Package owns its route position, so it is not copied.
+        Package(const Package &);
+        Package & operator=(const Package &);
+
         Session m_session;
         Origin m_origin;
 
