@@ -69,12 +69,12 @@ struct Scripts {
                      "printf 'Content-Type: text/plain\\r\\n"
                      "Content-Length: %d\\r\\n\\r\\n%s' ${#r} \"$r\"\n");
         // answers, then goes on without its output, with a process of
-        // its own, whose pid it saves
+        // its own that ignores SIGTERM, whose pid it saves
         write_script("linger.sh",
                      "printf 'Content-Type: text/plain\\r\\n"
                      "Content-Length: 2\\r\\n\\r\\nok'\n"
                      "exec >&-\n"
-                     "sleep 30 &\n"
+                     "(trap '' TERM; exec sleep 30) &\n"
                      "echo $! > linger.pid\n"
                      "wait\n");
         // closes its input, then answers
