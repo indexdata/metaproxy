@@ -12,6 +12,7 @@ test_filter2
 test_filter_auth_simple
 test_filter_backend_test
 test_filter_bounce
+test_filter_cgi
 test_filter_cql_rpn
 test_filter_factory
 test_filter_frontend_net

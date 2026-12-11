@@ -25,6 +25,14 @@
   <para>
    CGI Common Gateway Interface module.
   </para>
+  <para>
+   The program gets the request content on standard input, and no other
+   open files than standard input, output and error. Its response is
+   read until it closes standard output; the program then has one
+   second to exit before it is terminated. If the program writes
+   nothing for 60 seconds, it is terminated and the client gets
+   status 504.
+  </para>
 
  </refsect1>
 
