@@ -100,11 +100,14 @@
    Otherwise similar to <literal>connect-max</literal>.
   </para>
   <para>
-   HTTP responses are sent in the order of the requests. A client that
-   pipelines more than 64 HTTP requests whose responses have not been
-   sent is disconnected, and requests after one that closes the
-   connection (<literal>Connection: close</literal>, or HTTP/1.0
-   without keep-alive) are ignored.
+   A client that pipelines more than 64 requests, Z39.50 or HTTP, that
+   are still in progress on one connection is disconnected, so that it
+   cannot fill the queue of the threads and hold up other clients.
+   HTTP responses are sent in the order of the requests; a client with
+   more than 64 HTTP requests whose responses have not been sent is
+   disconnected too. Requests after one that closes the connection
+   (<literal>Connection: close</literal>, or HTTP/1.0 without
+   keep-alive) are ignored.
   </para>
   <para>
    Element <literal>message</literal> is an optional element. If
