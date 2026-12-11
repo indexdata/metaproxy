@@ -225,6 +225,7 @@ namespace metaproxy_1 {
             std::string torus_content_url;
             std::string torus_auth_url;
             std::string torus_allow_ip;
+            std::string torus_trust_client_ip;
             std::string default_realm;
             std::string torus_auth_hostname;
             std::map<std::string,std::string> fieldmap;
@@ -804,6 +805,10 @@ void yf::Zoom::Impl::configure(const xmlNode *ptr, bool test_only,
                     torus_auth_url = mp::xml::get_text(attr->children);
                 else if (!strcmp((const char *) attr->name, "allow_ip"))
                     torus_allow_ip = mp::xml::get_text(attr->children);
+                else if (!strcmp((const char *) attr->name,
+                                 "trust_client_ip"))
+                    torus_trust_client_ip =
+                        mp::xml::get_text(attr->children);
                 else if (!strcmp((const char *) attr->name, "realm"))
                     default_realm = mp::xml::get_text(attr->children);
                 else if (!strcmp((const char *) attr->name, "auth_hostname"))
@@ -2687,6 +2692,41 @@ std::string escape_cql_term(std::string inp)
     return res;
 }
 
+// Whether ip matches one of the blank separated patterns.
+static bool match_ip_list(const std::string &patterns, const std::string &ip)
+{
+    NMEM nmem = nmem_create();
+    char **darray;
+    int i, num;
+    nmem_strsplit_blank(nmem, patterns.c_str(), &darray, &num);
+    for (i = 0; i < num; i++)
+        if (yaz_match_glob(darray[i], ip.c_str()))
+            break;
+    nmem_destroy(nmem);
+    return i < num;
+}
+
+// The IP of the client. The client_ip of the init request is used
+// only if it comes from a trusted proxy: the client could set it to
+// anything. Its last address is the one that proxy added.
+static std::string client_ip(mp::Package &package, Z_InitRequest *req,
+                             const std::string &trusted)
+{
+    std::string ip = package.origin().get_address();
+    const char *ip_cstr = yaz_oi_get_string_oid(
+        &req->otherInfo, yaz_oid_userinfo_client_ip, 1, 0);
+    if (ip_cstr && trusted.length() && match_ip_list(trusted, ip))
+    {
+        std::string chain(ip_cstr);
+        size_t pos = chain.rfind(',');
+        pos = (pos == std::string::npos) ? 0 : pos + 1;
+        while (pos < chain.length() && chain[pos] == ' ')
+            pos++;
+        ip = chain.substr(pos);
+    }
+    return ip;
+}
+
 void yf::Zoom::Frontend::auth(mp::Package &package, Z_InitRequest *req,
                               int *error, char **addinfo, ODR odr)
 {
@@ -2720,32 +2760,12 @@ void yf::Zoom::Frontend::auth(mp::Package &package, Z_InitRequest *req,
         }
     }
 
-    Z_OtherInformation **oi = &req->otherInfo;
-    const char *ip_cstr =
-        yaz_oi_get_string_oid(oi, yaz_oid_userinfo_client_ip, 1, 0);
-    std::string ip;
-    if (ip_cstr)
-        ip = ip_cstr;
-    else
-        ip = package.origin().get_address();
+    std::string ip = client_ip(package, req, m_p->torus_trust_client_ip);
 
     yaz_log(YLOG_LOG, "IP=%s", ip.c_str());
 
-    {
-        NMEM nmem = nmem_create();
-        char **darray;
-        int i, num;
-        nmem_strsplit_blank(nmem, m_p->torus_allow_ip.c_str(), &darray, &num);
-        for (i = 0; i < num; i++)
-        {
-            yaz_log(YLOG_LOG, "check against %s+%s", darray[i], ip.c_str());
-            if (yaz_match_glob(darray[i], ip.c_str()))
-                break;
-        }
-        nmem_destroy(nmem);
-        if (i < num)
-            return;  /* allow this IP */
-    }
+    if (match_ip_list(m_p->torus_allow_ip, ip))
+        return;  /* allow this IP */
     std::string torus_query;
     int failure_code;
 

@@ -124,6 +124,7 @@ check_PROGRAMS = \
 	test_filter_sru_to_z3950 \
 	test_filter_virt_db \
 	test_filter_z3950_client \
+	test_filter_zoom \
 	test_html_parser \
 	test_package1 \
 	test_pipe \
@@ -160,6 +161,7 @@ test_filter_sort_SOURCES = test_filter_sort.cpp
 test_filter_sru_to_z3950_SOURCES = test_filter_sru_to_z3950.cpp
 test_filter_virt_db_SOURCES = test_filter_virt_db.cpp
 test_filter_z3950_client_SOURCES = test_filter_z3950_client.cpp
+test_filter_zoom_SOURCES = test_filter_zoom.cpp
 test_html_parser_SOURCES = test_html_parser.cpp
 test_package1_SOURCES=test_package1.cpp
 test_pipe_SOURCES=test_pipe.cpp
