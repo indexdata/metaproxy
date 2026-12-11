@@ -325,6 +325,73 @@ BOOST_AUTO_TEST_CASE( test_filter_backend_test_no_init_present )
     }
 }
 
+// Presents with start and number to the 42 hit result set. Returns
+// the number of records returned, or minus the diagnostic.
+static Odr_int present_range(mp::RouterChain &router, mp::Session &session,
+                             Odr_int start, Odr_int number)
+{
+    mp::odr odr;
+    mp::Package pack;
+    pack.session() = session;
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_presentRequest);
+    *apdu->u.presentRequest->resultSetStartPoint = start;
+    *apdu->u.presentRequest->numberOfRecordsRequested = number;
+    pack.request() = apdu;
+    pack.router(router).move();
+    Z_GDU *z_gdu = pack.response().get();
+    BOOST_REQUIRE(z_gdu && z_gdu->which == Z_GDU_Z3950 &&
+                  z_gdu->u.z3950->which == Z_APDU_presentResponse);
+    Z_PresentResponse *resp = z_gdu->u.z3950->u.presentResponse;
+    if (resp->records && resp->records->which == Z_Records_NSD)
+        return -*resp->records->u.nonSurrogateDiagnostic->condition;
+    return *resp->numberOfRecordsReturned;
+}
+
+// start and number are 64-bit in the request: none of these may
+// pass the range check by overflow or truncation.
+BOOST_AUTO_TEST_CASE( test_filter_backend_test_present_range )
+{
+    mp::RouterChain router;
+    mp::filter::BackendTest btest;
+    router.append(btest);
+    mp::Session session;
+    mp::odr odr;
+
+    mp::Package init;
+    init.session() = session;
+    init.request() = zget_APDU(odr, Z_APDU_initRequest);
+    init.router(router).move();
+
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_searchRequest);
+    mp::util::pqf(odr, apdu, "computer");
+    apdu->u.searchRequest->num_databaseNames = 1;
+    apdu->u.searchRequest->databaseNames = (char**)
+        odr_malloc(odr, sizeof(char *));
+    apdu->u.searchRequest->databaseNames[0] = odr_strdup(odr, "Default");
+    mp::Package search;
+    search.session() = session;
+    search.request() = apdu;
+    search.router(router).move();
+
+    const Odr_int out = -YAZ_BIB1_PRESENT_REQUEST_OUT_OF_RANGE;
+    BOOST_CHECK_EQUAL(present_range(router, session, 1, 42), 42);
+    BOOST_CHECK_EQUAL(present_range(router, session, 42, 1), 1);
+    BOOST_CHECK_EQUAL(present_range(router, session, 1, 0), 0);
+    BOOST_CHECK_EQUAL(present_range(router, session, 0, 1), out);
+    BOOST_CHECK_EQUAL(present_range(router, session, 43, 1), out);
+    BOOST_CHECK_EQUAL(present_range(router, session, 42, 2), out);
+    BOOST_CHECK_EQUAL(present_range(router, session, 1, -1), out);
+    BOOST_CHECK_EQUAL(present_range(router, session, 2, 2147483647), out);
+    BOOST_CHECK_EQUAL(present_range(router, session, 1,
+                                    ((Odr_int) 1 << 32) + 1), out);
+    BOOST_CHECK_EQUAL(present_range(router, session,
+                                    ((Odr_int) 1 << 32) + 1, 1), out);
+
+    mp::Package close;
+    close.session() = session;
+    close.session().close();
+    close.router(router).move();
+}
 
 /*
  * Local variables:
