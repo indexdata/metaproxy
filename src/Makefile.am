@@ -107,6 +107,7 @@ check_PROGRAMS = \
 	test_filter_auth_simple \
 	test_filter_backend_test \
 	test_filter_bounce \
+	test_filter_cql_rpn \
 	test_filter_factory \
 	test_filter_frontend_net \
 	test_filter_http_file \
@@ -141,6 +142,7 @@ test_filter2_SOURCES=test_filter2.cpp
 test_filter_auth_simple_SOURCES = test_filter_auth_simple.cpp
 test_filter_backend_test_SOURCES = test_filter_backend_test.cpp
 test_filter_bounce_SOURCES = test_filter_bounce.cpp
+test_filter_cql_rpn_SOURCES = test_filter_cql_rpn.cpp
 test_filter_factory_SOURCES = test_filter_factory.cpp
 test_filter_frontend_net_SOURCES = test_filter_frontend_net.cpp
 test_filter_http_file_SOURCES = test_filter_http_file.cpp
