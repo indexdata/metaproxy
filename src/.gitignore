@@ -16,6 +16,7 @@ test_filter_cgi
 test_filter_cql_rpn
 test_filter_factory
 test_filter_frontend_net
+test_filter_http_client
 test_filter_http_file
 test_filter_http_rewrite1
 test_filter_limit

@@ -13,4 +13,5 @@ filter_http_client =
   element mp:max-redirects { xsd:integer }?,
   element mp:proxy { xsd:string }?,
   element mp:x-forwarded-for { xsd:boolean }?,
-  element mp:bind_host { xsd:boolean }?
+  element mp:bind_host { xsd:boolean }?,
+  element mp:proxy-header { xsd:boolean }?

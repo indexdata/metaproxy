@@ -59,6 +59,19 @@
       </para>
      </listitem>
     </varlistentry>
+    <varlistentry><term>proxy-header</term>
+     <listitem>
+      <para>
+       Is a boolean value (false, true). If true, the HTTP header
+       <literal>X-Metaproxy-Proxy</literal> of a request, if present,
+       specifies the HTTP proxy for that request instead of
+       <literal>proxy</literal>. The header comes from the client,
+       unless a filter before http_client sets it, so enable this only
+       if clients may choose the proxy. Default value is false: the
+       header is ignored. It is never passed on.
+      </para>
+     </listitem>
+    </varlistentry>
     <varlistentry><term>x-forwarded-for</term>
      <listitem>
       <para>
