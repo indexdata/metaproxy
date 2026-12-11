@@ -135,9 +135,84 @@ static void limit_records(Odr_int *n, int max)
         *n = max;
 }
 
+// The piggyback settings of a search request.
+struct Piggyback {
+    Odr_int small, large, medium;
+    void get(const Z_SearchRequest *sr) {
+        small = *sr->smallSetUpperBound;
+        large = *sr->largeSetLowerBound;
+        medium = *sr->mediumSetPresentNumber;
+    }
+    void set(Z_SearchRequest *sr) const {
+        *sr->smallSetUpperBound = small;
+        *sr->largeSetLowerBound = large;
+        *sr->mediumSetPresentNumber = medium;
+    }
+};
+
+// Gets the records that the search request sr would have had
+// piggybacked, at most max of them, with a present. The search
+// went to the backend with piggyback disabled, so that a small or
+// medium set keeps the element set chosen for it. pp has the route
+// of package from this filter.
+static void present_piggyback(mp::Package &package, mp::Package &pp,
+                              Z_SearchRequest *sr, int max)
+{
+    Z_GDU *gdu = package.response().get();
+    if (!gdu || gdu->which != Z_GDU_Z3950 ||
+        gdu->u.z3950->which != Z_APDU_searchResponse)
+        return;
+    Z_SearchResponse *res = gdu->u.z3950->u.searchResponse;
+    if (res->records || !*res->searchStatus || package.session().is_closed())
+        return;
+    Odr_int hits = *res->resultCount;
+    Odr_int number = 0;
+    mp::util::piggyback_sr(sr, hits, number, 0);
+    if (number <= 0)
+        return;
+    bool partial = number > max;
+    if (partial)
+        number = max;
+
+    mp::odr odr;
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_presentRequest);
+    Z_PresentRequest *pr = apdu->u.presentRequest;
+    pr->resultSetId = sr->resultSetName;
+    *pr->resultSetStartPoint = 1;
+    *pr->numberOfRecordsRequested = number;
+    pr->preferredRecordSyntax = sr->preferredRecordSyntax;
+    pr->recordComposition =
+        mp::util::piggyback_to_RecordComposition(odr, hits, sr);
+    pp.request() = apdu;
+    pp.move();
+
+    if (pp.session().is_closed())
+        package.session().close();
+    Z_GDU *p_gdu = pp.response().get();
+    if (!p_gdu || p_gdu->which != Z_GDU_Z3950 ||
+        p_gdu->u.z3950->which != Z_APDU_presentResponse)
+    {
+        package.response() = pp.response();
+        return;
+    }
+    Z_PresentResponse *p_res = p_gdu->u.z3950->u.presentResponse;
+    res->records = p_res->records;
+    *res->numberOfRecordsReturned = *p_res->numberOfRecordsReturned;
+    *res->nextResultSetPosition = *p_res->nextResultSetPosition;
+    res->presentStatus = p_res->presentStatus;
+    if (partial && res->presentStatus &&
+        *res->presentStatus == Z_PresentStatus_success)
+        *res->presentStatus = Z_PresentStatus_partial_1;
+    // copy the search response, so that it owns the records
+    package.response() = yazpp_1::GDU(gdu);
+}
+
 void yf::Limit::Impl::process(mp::Package &package)
 {
     int sz = 0;
+    // a search of which this filter fetches the piggyback records
+    Z_SearchRequest *piggyback_sr = 0;
+    Piggyback piggyback;
     {
         boost::mutex::scoped_lock scoped_lock(m_session_mutex);
 
@@ -167,17 +242,36 @@ void yf::Limit::Impl::process(mp::Package &package)
                 }
                 else if (apdu->which == Z_APDU_searchRequest)
                 {
-                    // records returned with the search response
+                    // Records returned with the search response. A
+                    // small set has all its records returned, so its
+                    // bound decides more than how many. If the
+                    // records may be too many, piggyback is disabled
+                    // and this filter presents them.
                     Z_SearchRequest *sr = apdu->u.searchRequest;
-                    limit_records(sr->smallSetUpperBound,
-                                  m_max_record_retrieve);
-                    limit_records(sr->mediumSetPresentNumber,
-                                  m_max_record_retrieve);
+                    piggyback.get(sr);
+                    if (piggyback.small - 1 > m_max_record_retrieve ||
+                        (piggyback.medium > m_max_record_retrieve &&
+                         piggyback.large >= piggyback.small))
+                    {
+                        piggyback_sr = sr;
+                        *sr->smallSetUpperBound = 0;
+                        *sr->largeSetLowerBound = 1;
+                        *sr->mediumSetPresentNumber = 0;
+                    }
                 }
             }
         }
     }
+    // the route on from here, for the present of piggyback_sr
+    mp::Package pp(package.session(), package.origin());
+    if (piggyback_sr)
+        pp.copy_filter(package);
     package.move();
+    if (piggyback_sr)
+    {
+        piggyback.set(piggyback_sr);
+        present_piggyback(package, pp, piggyback_sr, m_max_record_retrieve);
+    }
     int reduce = 0;
     {
         boost::mutex::scoped_lock scoped_lock(m_session_mutex);

@@ -33,7 +33,10 @@
    retrieve and search. The bandwidth measures the number of bytes
    transferred within the last minute. The pdu is the number of requests
    in the last minute. The retrieve holds the maximum number of records which may
-   be retrieved in one Present Request.
+   be retrieved in one Present Request, or returned with a Search Response.
+   If a Search Request could return more records (piggyback), the filter
+   sends it without piggyback and presents at most that many records itself,
+   with the element set that the client chose for the size of the result set.
    The search is the maximum number of searches within the last minute.
   </para>
  </refsect1>
