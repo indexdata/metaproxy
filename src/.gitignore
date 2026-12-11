@@ -22,6 +22,7 @@ test_filter_present_chunk
 test_filter_query_rewrite
 test_filter_record_transform
 test_filter_rewrite
+test_filter_session_shared
 test_filter_sort
 test_filter_sru_to_z3950
 test_filter_virt_db

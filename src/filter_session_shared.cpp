@@ -326,6 +326,9 @@ void yf::SessionShared::BackendClass::remove_backend(BackendInstancePtr b)
             }
             it++;
         }
+        // get_set waits for a backend in use that holds a matching
+        // set. When that backend goes, the wait must end.
+        m_cond_set_ready.notify_all();
     }
     mp::odr odr;
     b->m_close_package->response() = odr.create_close(
