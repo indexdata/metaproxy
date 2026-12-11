@@ -1154,17 +1154,34 @@ void yf::Multi::Frontend::scan(mp::Package &package, Z_APDU *apdu_req)
     Z_APDU *f_apdu = odr.create_scanResponse(apdu_req, 0, 0);
     Z_ScanResponse *resp = f_apdu->u.scanResponse;
 
-    int number_returned = *req->numberOfTermsRequested;
-    int position_returned = *req->preferredPositionInResponse;
+    // The client values are 64-bit and the position is OPTIONAL. Never
+    // return more terms than were merged; the before terms are stored
+    // at position-2 down to 0, so the position may be at most one past
+    // the last entry of the array.
+    int lbefore = entries_before.size();
+    int lafter = entries_after.size();
+    Odr_int requested = *req->numberOfTermsRequested;
+    Odr_int position = req->preferredPositionInResponse ?
+        *req->preferredPositionInResponse : 1;
+
+    if (requested < 0)
+        requested = 0;
+    if (requested > (Odr_int) lbefore + lafter)
+        requested = (Odr_int) lbefore + lafter;
+    int number_returned = (int) requested;
+
+    if (position > lbefore + 1)
+        position = lbefore + 1;
+    if (position > number_returned + 1)
+        position = number_returned + 1;
+    if (position < 0)
+        position = 0;
+    int position_returned = (int) position;
 
     resp->entries->num_entries = number_returned;
     resp->entries->entries = (Z_Entry**)
-        odr_malloc(odr, sizeof(Z_Entry*) * number_returned);
+        odr_malloc(odr, sizeof(Z_Entry*) * (number_returned + 1));
     int i;
-
-    int lbefore = entries_before.size();
-    if (lbefore < position_returned-1)
-        position_returned = lbefore+1;
 
     ScanTermInfoList::iterator it = entries_before.begin();
     for (i = 0; i<position_returned-1 && it != entries_before.end(); i++, it++)
