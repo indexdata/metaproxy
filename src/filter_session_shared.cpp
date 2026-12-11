@@ -853,6 +853,10 @@ restart:
                 else
                     it++;
             }
+            // A wait above may have seen backends removed, so count
+            // them again.
+            out_of_sessions =
+                (int) bc->m_backend_list.size() >= m_p->m_session_max;
         }
         override_set(found_backend, result_set_id, databases, out_of_sessions);
         if (found_backend)
