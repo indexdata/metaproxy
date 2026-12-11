@@ -27,6 +27,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <yaz/pquery.h>
 #include <stdio.h>
+#include <yaz/diagbib1.h>
+#include <yaz/oid_db.h>
+#include <boost/thread/mutex.hpp>
+#include <libxml/parser.h>
+#include <map>
 #include <string.h>
 
 #define BOOST_TEST_MAIN
@@ -225,6 +230,237 @@ BOOST_AUTO_TEST_CASE( test_filter_multi_scan_counts )
     r = multi_scan(-1, &position);
     BOOST_CHECK_EQUAL(r.num_entries, 0);
     BOOST_CHECK(r.entries_ok);
+}
+
+// A backend that answers as target "a" or "b", by the vhost of its init
+// request. Searches find 5 records. How b answers a present, and how
+// both answer a search, is set by the mode.
+class FilterTwoTargets: public mp::filter::Base {
+public:
+    enum Mode { Normal, EmptyDiagnostics, PresentNoResponse,
+                PresentWrongType };
+    FilterTwoTargets(Mode mode) : m_mode(mode) {}
+    void process(mp::Package &package) const {
+        Z_GDU *gdu = package.request().get();
+        if (!gdu || gdu->which != Z_GDU_Z3950)
+            return;
+        mp::odr odr;
+        Z_APDU *apdu = gdu->u.z3950;
+        std::string target = get_target(package, apdu);
+        if (apdu->which == Z_APDU_initRequest)
+            package.response() = odr.create_initResponse(apdu, 0, 0);
+        else if (apdu->which == Z_APDU_searchRequest)
+        {
+            Z_APDU *res = odr.create_searchResponse(apdu, 0, 0);
+            *res->u.searchResponse->resultCount = 5;
+            if (m_mode == EmptyDiagnostics)
+            {
+                Z_Records *recs = (Z_Records *)
+                    odr_malloc(odr, sizeof(*recs));
+                recs->which = Z_Records_multipleNSD;
+                recs->u.multipleNonSurDiagnostics = (Z_DiagRecs *)
+                    odr_malloc(odr, sizeof(Z_DiagRecs));
+                // Not NULL, as YAZ decodes it, or it is not encoded
+                recs->u.multipleNonSurDiagnostics->num_diagRecs = 0;
+                recs->u.multipleNonSurDiagnostics->diagRecs = (Z_DiagRec **)
+                    odr_malloc(odr, sizeof(Z_DiagRec *));
+                res->u.searchResponse->records = recs;
+                *res->u.searchResponse->searchStatus = 0;
+            }
+            package.response() = res;
+        }
+        else if (apdu->which == Z_APDU_presentRequest)
+        {
+            if (target == "b" && m_mode == PresentNoResponse)
+                return;
+            if (target == "b" && m_mode == PresentWrongType)
+            {
+                package.response() = odr.create_searchResponse(apdu, 0, 0);
+                return;
+            }
+            Z_PresentRequest *req = apdu->u.presentRequest;
+            int start = (int) *req->resultSetStartPoint;
+            int n = (int) *req->numberOfRecordsRequested;
+            Z_APDU *res = odr.create_presentResponse(apdu, 0, 0);
+            Z_Records *recs = (Z_Records *) odr_malloc(odr, sizeof(*recs));
+            recs->which = Z_Records_DBOSD;
+            Z_NamePlusRecordList *l = (Z_NamePlusRecordList *)
+                odr_malloc(odr, sizeof(*l));
+            recs->u.databaseOrSurDiagnostics = l;
+            l->num_records = n;
+            l->records = (Z_NamePlusRecord **)
+                odr_malloc(odr, sizeof(*l->records) * (n + 1));
+            for (int i = 0; i < n; i++)
+            {
+                std::string xml = "<r>" + target
+                    + mp::util::to_string(start + i) + "</r>";
+                Z_External *ext = (Z_External *)
+                    odr_malloc(odr, sizeof(*ext));
+                memset(ext, 0, sizeof(*ext));
+                ext->direct_reference = odr_oiddup(odr, yaz_oid_recsyn_xml);
+                ext->which = Z_External_octet;
+                ext->u.octet_aligned = odr_create_Odr_oct(
+                    odr, xml.c_str(), xml.length());
+                l->records[i] = (Z_NamePlusRecord *)
+                    odr_malloc(odr, sizeof(Z_NamePlusRecord));
+                l->records[i]->databaseName = 0;
+                l->records[i]->which = Z_NamePlusRecord_databaseRecord;
+                l->records[i]->u.databaseRecord = ext;
+            }
+            res->u.presentResponse->records = recs;
+            *res->u.presentResponse->numberOfRecordsReturned = n;
+            package.response() = res;
+        }
+    }
+    void configure(const xmlNode* ptr, bool test_only, const char *path) {}
+private:
+    // Multi runs its backends in threads of their own.
+    std::string get_target(mp::Package &package, Z_APDU *apdu) const {
+        boost::mutex::scoped_lock lock(m_mutex);
+        if (apdu->which == Z_APDU_initRequest)
+        {
+            std::list<std::string> vhosts;
+            mp::util::get_vhost_otherinfo(apdu->u.initRequest->otherInfo,
+                                          vhosts);
+            if (vhosts.size())
+                m_targets[package.session().id()] = vhosts.front();
+        }
+        return m_targets[package.session().id()];
+    }
+    Mode m_mode;
+    mutable boost::mutex m_mutex;
+    mutable std::map<unsigned long, std::string> m_targets;
+};
+
+// Inits multi for targets a and b and searches; with present_count > 0
+// it then presents that many records. Returns the response to the last
+// request; it lives as long as the given package.
+static Z_APDU *multi_search_present(FilterTwoTargets::Mode mode,
+                                    bool hide_errors, int present_count,
+                                    mp::Package &last)
+{
+    mp::RouterChain router;
+    mp::filter::Multi multi;
+    if (hide_errors)
+    {
+        const char *conf = "<filter><hideerrors/></filter>";
+        xmlDoc *doc = xmlParseMemory(conf, strlen(conf));
+        multi.configure(xmlDocGetRootElement(doc), true, 0);
+        xmlFreeDoc(doc);
+    }
+    FilterTwoTargets backend(mode);
+    router.append(multi);
+    router.append(backend);
+
+    mp::odr odr;
+    mp::Package init_pack(last.session(), mp::Origin());
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_initRequest);
+    std::list<std::string> vhosts;
+    vhosts.push_back("a");
+    vhosts.push_back("b");
+    mp::util::set_vhost_otherinfo(&apdu->u.initRequest->otherInfo, odr,
+                                  vhosts);
+    init_pack.request() = apdu;
+    init_pack.router(router).move();
+
+    mp::Package search_pack(last.session(), mp::Origin());
+    apdu = zget_APDU(odr, Z_APDU_searchRequest);
+    Z_SearchRequest *sreq = apdu->u.searchRequest;
+    static char db[] = "Default";
+    static char *dbs[] = { db };
+    sreq->num_databaseNames = 1;
+    sreq->databaseNames = dbs;
+    sreq->query = (Z_Query *) odr_malloc(odr, sizeof(Z_Query));
+    sreq->query->which = Z_Query_type_1;
+    YAZ_PQF_Parser pqf = yaz_pqf_create();
+    sreq->query->u.type_1 = yaz_pqf_parse(pqf, odr, "x");
+    yaz_pqf_destroy(pqf);
+    if (present_count == 0)
+    {
+        last.request() = apdu;
+        last.router(router).move();
+    }
+    else
+    {
+        search_pack.request() = apdu;
+        search_pack.router(router).move();
+
+        apdu = zget_APDU(odr, Z_APDU_presentRequest);
+        *apdu->u.presentRequest->resultSetStartPoint = 1;
+        *apdu->u.presentRequest->numberOfRecordsRequested = present_count;
+        last.request() = apdu;
+        last.router(router).move();
+    }
+    Z_GDU *gdu = last.response().get();
+    if (!gdu || gdu->which != Z_GDU_Z3950)
+        return 0;
+    return gdu->u.z3950;
+}
+
+// A backend may send an empty multipleNonSurDiagnostics list; multi
+// must still make a well-formed diagnostic of it.
+BOOST_AUTO_TEST_CASE( test_filter_multi_empty_diagnostics )
+{
+    mp::Package last;
+    Z_APDU *apdu = multi_search_present(FilterTwoTargets::EmptyDiagnostics,
+                                        false, 0, last);
+    BOOST_REQUIRE(apdu && apdu->which == Z_APDU_searchResponse);
+    Z_Records *recs = apdu->u.searchResponse->records;
+    BOOST_REQUIRE(recs);
+    BOOST_REQUIRE_EQUAL(recs->which, Z_Records_multipleNSD);
+    Z_DiagRecs *dr = recs->u.multipleNonSurDiagnostics;
+    BOOST_REQUIRE_EQUAL(dr->num_diagRecs, 2);  // one per target
+    for (int i = 0; i < dr->num_diagRecs; i++)
+    {
+        BOOST_REQUIRE_EQUAL(dr->diagRecs[i]->which, Z_DiagRec_defaultFormat);
+        BOOST_CHECK_EQUAL(*dr->diagRecs[i]->u.defaultFormat->condition,
+                          YAZ_BIB1_UNSPECIFIED_ERROR);
+    }
+}
+
+// Checks a present response that holds the records of target a only,
+// as with hideerrors when target b fails.
+static void check_only_a(Z_APDU *apdu)
+{
+    BOOST_REQUIRE(apdu && apdu->which == Z_APDU_presentResponse);
+    Z_Records *recs = apdu->u.presentResponse->records;
+    BOOST_REQUIRE(recs && recs->which == Z_Records_DBOSD);
+    Z_NamePlusRecordList *l = recs->u.databaseOrSurDiagnostics;
+    BOOST_REQUIRE_EQUAL(l->num_records, 2);
+    for (int i = 0; i < l->num_records; i++)
+    {
+        BOOST_CHECK_EQUAL(std::string(l->records[i]->databaseName), "a");
+        Odr_oct *oct = l->records[i]->u.databaseRecord->u.octet_aligned;
+        BOOST_CHECK_EQUAL(std::string((const char *) oct->buf, oct->len),
+                          "<r>a" + mp::util::to_string(i + 1) + "</r>");
+    }
+}
+
+BOOST_AUTO_TEST_CASE( test_filter_multi_present )
+{
+    mp::Package last;
+    Z_APDU *apdu = multi_search_present(FilterTwoTargets::Normal,
+                                        true, 4, last);
+    BOOST_REQUIRE(apdu && apdu->which == Z_APDU_presentResponse);
+    Z_Records *recs = apdu->u.presentResponse->records;
+    BOOST_REQUIRE(recs && recs->which == Z_Records_DBOSD);
+    BOOST_CHECK_EQUAL(recs->u.databaseOrSurDiagnostics->num_records, 4);
+}
+
+// With hideerrors, a target that does not answer a present, or answers
+// it with another APDU, is left out.
+BOOST_AUTO_TEST_CASE( test_filter_multi_present_no_response )
+{
+    mp::Package last;
+    check_only_a(multi_search_present(FilterTwoTargets::PresentNoResponse,
+                                      true, 4, last));
+}
+
+BOOST_AUTO_TEST_CASE( test_filter_multi_present_wrong_type )
+{
+    mp::Package last;
+    check_only_a(multi_search_present(FilterTwoTargets::PresentWrongType,
+                                      true, 4, last));
 }
 
 BOOST_AUTO_TEST_CASE( test_filter_multi_1 )
