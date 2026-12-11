@@ -144,7 +144,7 @@ BOOST_AUTO_TEST_CASE(test_filter_frontend_net_3)
 class FilterSlowHTTP : public mp::filter::Base
 {
 public:
-    FilterSlowHTTP() : m_closes(0) {}
+    FilterSlowHTTP() : m_closes(0), m_requests(0) {}
     void process(mp::Package &package) const
     {
         if (package.session().is_closed())
@@ -156,6 +156,10 @@ public:
         Z_GDU *gdu = package.request().get();
         if (gdu && gdu->which == Z_GDU_HTTP_Request)
         {
+            {
+                boost::mutex::scoped_lock lock(m_mutex);
+                m_requests++;
+            }
             boost::this_thread::sleep(boost::posix_time::milliseconds(300));
             mp::odr odr;
             Z_GDU *res = odr.create_HTTP_Response(
@@ -173,9 +177,15 @@ public:
         boost::mutex::scoped_lock lock(m_mutex);
         return m_closes;
     }
+    int requests() const
+    {
+        boost::mutex::scoped_lock lock(m_mutex);
+        return m_requests;
+    }
 private:
     mutable boost::mutex m_mutex;
     mutable int m_closes;
+    mutable int m_requests;
 };
 
 struct HttpResult
@@ -257,9 +267,12 @@ struct PipelinedClient
 };
 
 // Runs frontend_net with filter_xml in front of FilterSlowHTTP for a few
-// seconds while the client function runs in a thread.
+// seconds while the client function runs in a thread. Returns the
+// number of close packages; with requests, stores the number of HTTP
+// requests that reached FilterSlowHTTP there.
 template<typename F>
-static int run_frontend(const char *filter_xml, F client)
+static int run_frontend(const char *filter_xml, F client,
+                        int *requests = 0)
 {
     mp::RouterChain router;
     mp::filter::FrontendNet filter_front;
@@ -277,6 +290,8 @@ static int run_frontend(const char *filter_xml, F client)
     mp::Package pack;
     pack.router(router).move();
     thread.join();
+    if (requests)
+        *requests = filter_slow.requests();
     return filter_slow.closes();
 }
 
@@ -373,6 +388,46 @@ BOOST_AUTO_TEST_CASE(test_filter_frontend_net_http_req_max_http10)
     BOOST_REQUIRE_EQUAL(c.m_results.size(), 2u);
     BOOST_CHECK_EQUAL(c.m_results[1].code, 500);
     BOOST_CHECK(c.m_closed);
+    BOOST_CHECK_EQUAL(closes, 1);
+}
+
+// A request pipelined after one that closes the connection is not
+// handled, though the closing response waits for an earlier one.
+BOOST_AUTO_TEST_CASE(test_filter_frontend_net_after_close_pipelined)
+{
+    PipelinedClient c("unix:socket_fn");
+    int requests = 0;
+    int closes = run_frontend(
+        "<filter><port>unix:socket_fn</port>"
+        "<stat-req>/stat</stat-req></filter>",
+        OneClient(&c,
+                  "GET /x HTTP/1.1\r\nHost: a\r\n\r\n"
+                  "GET /stat HTTP/1.1\r\nHost: a\r\n"
+                  "Connection: close\r\n\r\n"
+                  "GET /z HTTP/1.1\r\nHost: a\r\n\r\n", 2, true),
+        &requests);
+    BOOST_REQUIRE_EQUAL(c.m_results.size(), 2u);
+    BOOST_CHECK(has(c.m_results[0].body, "slow /x"));
+    BOOST_CHECK(has(c.m_results[1].body, "<frontend_net>"));
+    BOOST_CHECK(c.m_closed);
+    BOOST_CHECK_EQUAL(requests, 1);
+    BOOST_CHECK_EQUAL(closes, 1);
+}
+
+// A client may not pipeline without limit while its responses wait
+// for an earlier one: it is disconnected.
+BOOST_AUTO_TEST_CASE(test_filter_frontend_net_pipeline_limit)
+{
+    static std::string req = "GET /x HTTP/1.1\r\nHost: a\r\n\r\n";
+    for (int i = 0; i < 70; i++)
+        req += "GET /stat HTTP/1.1\r\nHost: a\r\n\r\n";
+    PipelinedClient c("unix:socket_fn");
+    int closes = run_frontend(
+        "<filter><port>unix:socket_fn</port>"
+        "<stat-req>/stat</stat-req></filter>",
+        OneClient(&c, req.c_str(), 71, true));
+    BOOST_CHECK(c.m_closed);
+    BOOST_CHECK(c.m_results.size() < 64u);
     BOOST_CHECK_EQUAL(closes, 1);
 }
 
