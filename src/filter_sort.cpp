@@ -267,7 +267,8 @@ yf::Sort::Record::Record(Z_NamePlusRecord *n,
     {
         Z_External *ext = npr->u.databaseRecord;
 
-        if (ext->which == Z_External_octet &&
+        // direct_reference is optional
+        if (ext->which == Z_External_octet && ext->direct_reference &&
             !oid_oidcmp(ext->direct_reference, yaz_oid_recsyn_xml))
         {
             xmlDoc *doc = xmlParseMemory(
@@ -651,8 +652,11 @@ void yf::Sort::Frontend::handle_present(mp::Package &package, Z_APDU *apdu_req)
     for (; it != rset->record_lists.end(); it++)
         if ((*it)->cmp(req->preferredRecordSyntax))
         {
-            if (*req->resultSetStartPoint - 1 + *req->numberOfRecordsRequested
-                <= (*it)->size())
+            // the client gives start and count: check them before use
+            Odr_int size = (*it)->size();
+            Odr_int count = *req->numberOfRecordsRequested;
+            if (start >= 1 && start <= size && count >= 1 &&
+                count <= size - (start - 1))
             {
                 int i;
                 Z_APDU *p_apdu = zget_APDU(odr, Z_APDU_presentResponse);

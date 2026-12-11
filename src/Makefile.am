@@ -107,6 +107,7 @@ check_PROGRAMS = \
 	test_filter_query_rewrite \
 	test_filter_record_transform \
 	test_filter_rewrite \
+	test_filter_sort \
 	test_filter_sru_to_z3950 \
 	test_filter_virt_db \
 	test_filter_z3950_client \
@@ -135,6 +136,7 @@ test_filter_multi_SOURCES = test_filter_multi.cpp
 test_filter_query_rewrite_SOURCES = test_filter_query_rewrite.cpp
 test_filter_record_transform_SOURCES = test_filter_record_transform.cpp
 test_filter_rewrite_SOURCES = test_filter_rewrite.cpp
+test_filter_sort_SOURCES = test_filter_sort.cpp
 test_filter_sru_to_z3950_SOURCES = test_filter_sru_to_z3950.cpp
 test_filter_virt_db_SOURCES = test_filter_virt_db.cpp
 test_filter_z3950_client_SOURCES = test_filter_z3950_client.cpp
