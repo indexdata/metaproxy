@@ -116,6 +116,7 @@ check_PROGRAMS = \
 	test_router_flexml \
 	test_ses_map \
 	test_session1 test_session2 \
+	test_sru_util \
 	test_thread_pool_observer \
 	test_util \
 	test_xmlutil
@@ -145,6 +146,7 @@ test_router_flexml_SOURCES = test_router_flexml.cpp
 test_ses_map_SOURCES = test_ses_map.cpp
 test_session1_SOURCES=test_session1.cpp
 test_session2_SOURCES=test_session2.cpp
+test_sru_util_SOURCES = test_sru_util.cpp
 test_thread_pool_observer_SOURCES = test_thread_pool_observer.cpp
 test_util_SOURCES = test_util.cpp
 test_xmlutil_SOURCES = test_xmlutil.cpp

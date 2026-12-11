@@ -27,6 +27,7 @@ TEST_PROGRAMS = \
     $(BINDIR)\test_ses_map.exe \
     $(BINDIR)\test_session1.exe \
     $(BINDIR)\test_session2.exe \
+    $(BINDIR)\test_sru_util.exe \
     $(BINDIR)\test_thread_pool_observer.exe \
     $(BINDIR)\test_util.exe \
     $(BINDIR)\test_xmlutil.exe

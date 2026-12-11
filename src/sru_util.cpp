@@ -86,6 +86,14 @@ mp_util::SRUServerInfo mp_util::get_sru_server_info(mp::Package &package)
 }
 
 
+// Escapes s for XML content.
+static std::string xml_escape(const std::string &s)
+{
+    mp::wrbuf w;
+    wrbuf_xmlputs_n(w, s.c_str(), s.length());
+    return std::string(w.c_str_null() ? w.c_str_null() : "");
+}
+
 void mp_util::build_sru_explain(metaproxy_1::Package &package,
                                 metaproxy_1::odr &odr_en,
                                 Z_SRW_PDU *sru_pdu_res,
@@ -108,18 +116,19 @@ void mp_util::build_sru_explain(metaproxy_1::Package &package,
 
     if (explain == 0 || explain->doc == 0)
     {
+        // host, port and database come from the client's request
         std::string explain_xml
             = mp_util::to_string(
                 "<explain  xmlns=\"" + xmlns_explain + "\">\n"
                 "  <serverInfo protocol='SRU'>\n"
                 "    <host>")
-            + sruinfo.host
+            + xml_escape(sruinfo.host)
             + mp_util::to_string("</host>\n"
                                  "    <port>")
-            + sruinfo.port
+            + xml_escape(sruinfo.port)
             + mp_util::to_string("</port>\n"
                                  "    <database>")
-            + sruinfo.database
+            + xml_escape(sruinfo.database)
             + mp_util::to_string("</database>\n"
                                  "  </serverInfo>\n"
                                  "</explain>\n");
@@ -148,7 +157,7 @@ bool mp_util::build_sru_response(mp::Package &package,
                                  const char *stylesheet)
 {
     Z_GDU *zgdu_req = package.request().get();
-    if  (zgdu_req && zgdu_req->which != Z_GDU_HTTP_Request)
+    if  (!zgdu_req || zgdu_req->which != Z_GDU_HTTP_Request)
     {
         package.session().close();
         return false;
@@ -186,6 +195,19 @@ bool mp_util::build_sru_response(mp::Package &package,
     if (stylesheet && *stylesheet == '\0')
         stylesheet = 0;
 
+    // The response goes in a SOAP package of its own unless the request
+    // came in a generic one: after a failed decode soap may be 0, or a
+    // SOAP Fault, whose u.fault must not be written as u.generic.
+    if (!soap || soap->which != Z_SOAP_generic)
+    {
+        soap = (Z_SOAP *) odr_malloc(odr_en, sizeof(*soap));
+        soap->which = Z_SOAP_generic;
+        soap->ns = "SRU";   // plain SRU, as yaz_sru_decode makes
+        soap->u.generic = (Z_SOAP_Generic *)
+            odr_malloc(odr_en, sizeof(*soap->u.generic));
+        soap->u.generic->no = 0;
+        soap->u.generic->ns = soap_handlers[0].ns;
+    }
     // encoding SRU package
     soap->u.generic->p  = (void*) sru_pdu_res;
     //int ret =
