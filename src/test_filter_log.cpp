@@ -19,6 +19,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "config.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <stdio.h>
 
 #include "filter_log.hpp"
 #include <metaproxy/util.hpp>
@@ -103,6 +104,102 @@ BOOST_AUTO_TEST_CASE( test_filter_log_2 )
     catch ( ... ) {
         BOOST_CHECK (false);
     }
+}
+
+// Answers a sort request with a sort response and anything else
+// with nothing.
+class FilterSortBackend: public mp::filter::Base {
+public:
+    void process(mp::Package & package) const {
+        Z_GDU *gdu = package.request().get();
+        if (gdu && gdu->which == Z_GDU_Z3950 &&
+            gdu->u.z3950->which == Z_APDU_sortRequest)
+        {
+            mp::odr odr;
+            Z_APDU *apdu = zget_APDU(odr, Z_APDU_sortResponse);
+            *apdu->u.sortResponse->sortStatus = Z_SortResponse_success;
+            package.response() = apdu;
+        }
+    };
+    void configure(const xmlNode* ptr, bool test_only, const char *path) {};
+};
+
+// Sends apdu through a log filter, with one-line logging to a file,
+// and returns what was logged. The filter keeps its files open for
+// good, so each call uses a file of its own.
+static std::string log_1line(Z_APDU *apdu)
+{
+    static int no = 0;
+    char log_fname[40];
+    sprintf(log_fname, "test_filter_log_%d.log", ++no);
+    std::string conf = std::string("<filter type=\"log\">"
+                                   "<filename>") + log_fname +
+        "</filename><category line=\"true\" access=\"false\"/></filter>";
+    xmlDocPtr doc = xmlParseMemory(conf.c_str(), (int) conf.size());
+    BOOST_REQUIRE(doc);
+
+    remove(log_fname);
+    {
+        mp::RouterChain router;
+        mp::filter::Log lf;
+        FilterSortBackend bf;
+
+        lf.configure(xmlDocGetRootElement(doc), false, 0);
+        router.append(lf);
+        router.append(bf);
+
+        mp::Package pack;
+        pack.request() = apdu;
+        pack.router(router).move();
+    }
+    xmlFreeDoc(doc);
+
+    std::string logged;
+    FILE *f = fopen(log_fname, "r");
+    BOOST_REQUIRE(f);
+    char buf[512];
+    while (fgets(buf, sizeof(buf), f))
+        logged += buf;
+    fclose(f);
+    remove(log_fname);
+    return logged;
+}
+
+// The sort line used to read the request out of the response.
+BOOST_AUTO_TEST_CASE( test_filter_log_sort )
+{
+    mp::odr odr;
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_sortRequest);
+    Z_SortRequest *req = apdu->u.sortRequest;
+    req->num_inputResultSetNames = 2;
+    req->inputResultSetNames = (Z_InternationalString **)
+        odr_malloc(odr, 2 * sizeof(*req->inputResultSetNames));
+    req->inputResultSetNames[0] = odr_strdup(odr, "a");
+    req->inputResultSetNames[1] = odr_strdup(odr, "b");
+    req->sortedResultSetName = odr_strdup(odr, "c");
+    // encodes only if not NULL
+    req->sortSequence = (Z_SortKeySpecList *)
+        odr_malloc(odr, sizeof(*req->sortSequence));
+    req->sortSequence->num_specs = 0;
+    req->sortSequence->specs = (Z_SortKeySpec **)
+        odr_malloc(odr, sizeof(*req->sortSequence->specs));
+
+    std::string logged = log_1line(apdu);
+    BOOST_CHECK_MESSAGE(logged.find(" sort OK - (a+b)->c") !=
+                        std::string::npos, logged);
+}
+
+// A client may send a response APDU as a request. That reaches the
+// default case, which used to dereference the missing response.
+BOOST_AUTO_TEST_CASE( test_filter_log_no_response )
+{
+    mp::odr odr;
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_initResponse);
+
+    std::string logged = log_1line(apdu);
+    char expect[40];
+    sprintf(expect, " REQ=%d RES=?", Z_APDU_initResponse);
+    BOOST_CHECK_MESSAGE(logged.find(expect) != std::string::npos, logged);
 }
 
 /*
