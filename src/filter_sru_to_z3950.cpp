@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string>
 #include <map>
 #include <stdlib.h>
+#include <string.h>
 
 namespace mp = metaproxy_1;
 namespace mp_util = metaproxy_1::util;
@@ -768,9 +769,11 @@ bool yf::SRUtoZ3950::Impl::z3950_present_request(
     if (max_recs > *sru_pdu_res->u.response->numberOfRecords - start)
         max_recs = *sru_pdu_res->u.response->numberOfRecords - start + 1;
 
+    // The array grows with the records that arrive, as max_recs may be
+    // large when no limit is configured.
     Z_SRW_searchRetrieveResponse *sru_res = sru_pdu_res->u.response;
-    sru_res->records = (Z_SRW_record *)
-        odr_malloc(odr_en, max_recs * sizeof(Z_SRW_record));
+    sru_res->records = 0;
+    int capacity = 0;
     int num = 0;
     while (num < max_recs)
     {
@@ -840,9 +843,28 @@ bool yf::SRUtoZ3950::Impl::z3950_present_request(
             break;
         else
         {
-            // inserting all records
+            // inserting all records. The backend may return more records
+            // than requested, or none, which would repeat this request
+            // forever.
             int returned_recs =
                 pr->records->u.databaseOrSurDiagnostics->num_records;
+            if (returned_recs > max_recs - num)
+                returned_recs = max_recs - num;
+            if (returned_recs <= 0)
+                break;
+            if (num + returned_recs > capacity)
+            {
+                int new_capacity = capacity < max_recs / 2 ?
+                    2 * capacity : max_recs;
+                if (new_capacity < num + returned_recs)
+                    new_capacity = num + returned_recs;
+                Z_SRW_record *records = (Z_SRW_record *)
+                    odr_malloc(odr_en, new_capacity * sizeof(*records));
+                if (num)
+                    memcpy(records, sru_res->records, num * sizeof(*records));
+                sru_res->records = records;
+                capacity = new_capacity;
+            }
             for (int i = 0; i < returned_recs; i++)
             {
                 int position = i + *apdu->u.presentRequest->resultSetStartPoint;
@@ -871,6 +893,7 @@ bool yf::SRUtoZ3950::Impl::z3950_present_request(
                     }
                 }
                 else if (npr->which == Z_NamePlusRecord_databaseRecord &&
+                    npr->u.databaseRecord->which == Z_External_octet &&
                     npr->u.databaseRecord->direct_reference
                     && !oid_oidcmp(npr->u.databaseRecord->direct_reference,
                                    yaz_oid_recsyn_xml))
