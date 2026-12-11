@@ -333,11 +333,14 @@ private:
 };
 
 // Inits multi for targets a and b and searches; with present_count > 0
-// it then presents that many records. Returns the response to the last
-// request; it lives as long as the given package.
+// it then presents that many records. With first_next, it stores the
+// nextResultSetPosition of that present there, and presents
+// present_count records again from that position. Returns the
+// response to the last request; it lives as long as the given package.
 static Z_APDU *multi_search_present(FilterTwoTargets::Mode mode,
                                     bool hide_errors, int present_count,
-                                    mp::Package &last)
+                                    mp::Package &last,
+                                    Odr_int *first_next = 0)
 {
     mp::RouterChain router;
     mp::filter::Multi multi;
@@ -388,6 +391,22 @@ static Z_APDU *multi_search_present(FilterTwoTargets::Mode mode,
         apdu = zget_APDU(odr, Z_APDU_presentRequest);
         *apdu->u.presentRequest->resultSetStartPoint = 1;
         *apdu->u.presentRequest->numberOfRecordsRequested = present_count;
+        if (first_next)
+        {
+            mp::Package present_pack(last.session(), mp::Origin());
+            present_pack.request() = apdu;
+            present_pack.router(router).move();
+            Z_GDU *gdu = present_pack.response().get();
+            if (!gdu || gdu->which != Z_GDU_Z3950 ||
+                gdu->u.z3950->which != Z_APDU_presentResponse)
+                return 0;
+            *first_next =
+                *gdu->u.z3950->u.presentResponse->nextResultSetPosition;
+            apdu = zget_APDU(odr, Z_APDU_presentRequest);
+            *apdu->u.presentRequest->resultSetStartPoint = *first_next;
+            *apdu->u.presentRequest->numberOfRecordsRequested =
+                present_count;
+        }
         last.request() = apdu;
         last.router(router).move();
     }
@@ -418,12 +437,14 @@ BOOST_AUTO_TEST_CASE( test_filter_multi_empty_diagnostics )
     }
 }
 
-// Checks a present response that holds the records of target a only,
-// as with hideerrors when target b fails.
-static void check_only_a(Z_APDU *apdu)
+// Checks a present response to a present of 4 records from merged
+// position start that holds the records of target a only, as with
+// hideerrors when target b fails. Round robin merges a1 b1 a2 b2 ...
+static void check_only_a(Z_APDU *apdu, int start = 1)
 {
     BOOST_REQUIRE(apdu && apdu->which == Z_APDU_presentResponse);
-    Z_Records *recs = apdu->u.presentResponse->records;
+    Z_PresentResponse *res = apdu->u.presentResponse;
+    Z_Records *recs = res->records;
     BOOST_REQUIRE(recs && recs->which == Z_Records_DBOSD);
     Z_NamePlusRecordList *l = recs->u.databaseOrSurDiagnostics;
     BOOST_REQUIRE_EQUAL(l->num_records, 2);
@@ -432,8 +453,11 @@ static void check_only_a(Z_APDU *apdu)
         BOOST_CHECK_EQUAL(std::string(l->records[i]->databaseName), "a");
         Odr_oct *oct = l->records[i]->u.databaseRecord->u.octet_aligned;
         BOOST_CHECK_EQUAL(std::string((const char *) oct->buf, oct->len),
-                          "<r>a" + mp::util::to_string(i + 1) + "</r>");
+                          "<r>a" + mp::util::to_string((start + 1) / 2 + i)
+                          + "</r>");
     }
+    // the positions of b's records are passed over too
+    BOOST_CHECK_EQUAL(*res->nextResultSetPosition, start + 4);
 }
 
 BOOST_AUTO_TEST_CASE( test_filter_multi_present )
@@ -461,6 +485,18 @@ BOOST_AUTO_TEST_CASE( test_filter_multi_present_wrong_type )
     mp::Package last;
     check_only_a(multi_search_present(FilterTwoTargets::PresentWrongType,
                                       true, 4, last));
+}
+
+// A present that continues at nextResultSetPosition gets the next
+// records of a, not those it already got.
+BOOST_AUTO_TEST_CASE( test_filter_multi_present_continue )
+{
+    mp::Package last;
+    Odr_int next = 0;
+    Z_APDU *apdu = multi_search_present(FilterTwoTargets::PresentNoResponse,
+                                        true, 4, last, &next);
+    BOOST_CHECK_EQUAL(next, 5);
+    check_only_a(apdu, 5);
 }
 
 BOOST_AUTO_TEST_CASE( test_filter_multi_1 )

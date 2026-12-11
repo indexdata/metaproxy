@@ -922,6 +922,9 @@ void yf::Multi::Frontend::present(mp::Package &package, Z_APDU *apdu_req)
         nprl->records = (Z_NamePlusRecord**)
             odr_malloc(odr, sizeof(Z_NamePlusRecord *) * nprl->num_records);
         int i = 0;
+        // merged positions covered: those returned, and those of
+        // backends that failed
+        int covered = 0;
         std::list<Multi::FrontendSet::PresentJob>::const_iterator jit;
         for (jit = jobs.begin(); jit != jobs.end(); jit++)
         {
@@ -929,10 +932,14 @@ void yf::Multi::Frontend::present(mp::Package &package, Z_APDU *apdu_req)
 
             // With hideerrors, a backend that failed is still in jobs:
             // its response may be missing or not a present response.
+            // Its records are skipped.
             Z_GDU *gdu = p->response().get();
             if (!gdu || gdu->which != Z_GDU_Z3950 ||
                 gdu->u.z3950->which != Z_APDU_presentResponse)
+            {
+                covered++;
                 continue;
+            }
             Z_APDU *b_apdu = gdu->u.z3950;
             int inside_pos = jit->m_pos - jit->m_start;
             Z_Records *records = b_apdu->u.presentResponse->records;
@@ -948,10 +955,18 @@ void yf::Multi::Frontend::present(mp::Package &package, Z_APDU *apdu_req)
                 nprl->records[i]->databaseName =
                     odr_strdup(odr, jit->m_backend->m_vhost.c_str());
                 i++;
+                covered++;
+            }
+            else
+            {
+                // The backend returned fewer records than asked for.
+                // Stop here, so that the next present starts with
+                // this record.
+                break;
             }
         }
         nprl->num_records = i; // usually same as jobs.size();
-        *f_resp->nextResultSetPosition = start + i;
+        *f_resp->nextResultSetPosition = start + covered;
         *f_resp->numberOfRecordsReturned = i;
     }
     package.response() = f_apdu;
