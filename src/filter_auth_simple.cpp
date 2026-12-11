@@ -46,6 +46,8 @@ namespace metaproxy_1 {
                 PasswordAndDBs(std::string pw) : password(pw) {};
                 void addDB(std::string db) { dbs.push_back(db); }
             };
+            // userRegister and targetsByUser are only read once
+            // configured; userBySession changes and is guarded by mutex
             boost::mutex mutex;
             bool got_userRegister, got_targetRegister;
             std::map<std::string, PasswordAndDBs> userRegister;
@@ -55,6 +57,17 @@ namespace metaproxy_1 {
             Rep() { got_userRegister = false;
                     got_targetRegister = false;
                     discardUnauthorisedTargets = false; }
+            // Gets the user of an authenticated session.
+            bool session_user(const mp::Session &session, std::string &user)
+            {
+                boost::mutex::scoped_lock lock(mutex);
+                std::map<mp::Session, std::string>::const_iterator it =
+                    userBySession.find(session);
+                if (it == userBySession.end())
+                    return false;
+                user = it->second;
+                return true;
+            }
         };
     }
 }
@@ -229,8 +242,36 @@ void mp::filter::AuthSimple::config_targetRegister(std::string filename,
 }
 
 
+static void reject_unauthenticated(mp::Package &package)
+{
+    mp::odr odr;
+    package.response() = odr.create_close(
+        package.request().get()->u.z3950, Z_Close_securityViolation,
+        "not authenticated");
+    package.session().close();
+}
+
 void yf::AuthSimple::process(mp::Package &package) const
 {
+    // Forgets the user of the session once a package leaves it
+    // closed, whichever filter closed it.
+    struct ForgetClosedSession {
+        Rep *m_p;
+        mp::Package &package;
+        ForgetClosedSession(Rep *p, mp::Package &pack)
+            : m_p(p), package(pack) {}
+        ~ForgetClosedSession() {
+            if (package.session().is_closed())
+            {
+                boost::mutex::scoped_lock lock(m_p->mutex);
+                m_p->userBySession.erase(package.session());
+            }
+        }
+    } forget(m_p.get(), package);
+
+    if (package.session().is_closed())
+        return package.move();
+
     Z_GDU *gdu = package.request().get();
 
     if (!gdu || gdu->which != Z_GDU_Z3950) {
@@ -254,7 +295,15 @@ void yf::AuthSimple::process(mp::Package &package) const
             // taskSpecificParameters; and (C) since many extended
             // services modify the database, we'd need to more exotic
             // authorisation database than we want to support.
-        default: break;
+        case Z_APDU_close: break;
+        default:
+        {
+            // other operations are open to authenticated sessions only
+            std::string user;
+            if (!m_p->session_user(package.session(), user))
+                return reject_unauthenticated(package);
+            break;
+        }
         }
     }
 
@@ -279,16 +328,18 @@ void yf::AuthSimple::process_init(mp::Package &package) const
     if (user.length() == 0)
         return reject_init(package, 0, "no credentials supplied");
 
-    if (m_p->userRegister.count(user)) {
+    std::map<std::string, Rep::PasswordAndDBs>::const_iterator it =
+        m_p->userRegister.find(user);
+    if (it != m_p->userRegister.end()) {
         // groupId is ignored, in accordance with ancient tradition.
-        yf::AuthSimple::Rep::PasswordAndDBs pdbs =
-            m_p->userRegister[user];
-        if (pdbs.password == password) {
+        if (it->second.password == password) {
             // Success!  Remember who the user is for future reference
             {
                 boost::mutex::scoped_lock lock(m_p->mutex);
                 m_p->userBySession[package.session()] = user;
             }
+            if (m_p->got_targetRegister)
+                return check_targets(package);
             return package.move();
         }
     }
@@ -314,13 +365,12 @@ void yf::AuthSimple::process_search(mp::Package &package) const
     Z_SearchRequest *req =
         package.request().get()->u.z3950->u.searchRequest;
 
-    if (m_p->userBySession.count(package.session()) == 0) {
-        // It's a non-authenticated session, so just accept the operation
-        return package.move();
-    }
+    std::string user;
+    if (!m_p->session_user(package.session(), user))
+        return reject_unauthenticated(package);
 
-    std::string user = m_p->userBySession[package.session()];
-    yf::AuthSimple::Rep::PasswordAndDBs pdb = m_p->userRegister[user];
+    const yf::AuthSimple::Rep::PasswordAndDBs &pdb =
+        m_p->userRegister.find(user)->second;
     for (int i = 0; i < req->num_databaseNames; i++) {
         if (!contains(pdb.dbs, req->databaseNames[i]) &&
             !contains(pdb.dbs, "*")) {
@@ -346,13 +396,12 @@ void yf::AuthSimple::process_scan(mp::Package &package) const
     Z_ScanRequest *req =
         package.request().get()->u.z3950->u.scanRequest;
 
-    if (m_p->userBySession.count(package.session()) == 0) {
-        // It's a non-authenticated session, so just accept the operation
-        return package.move();
-    }
+    std::string user;
+    if (!m_p->session_user(package.session(), user))
+        return reject_unauthenticated(package);
 
-    std::string user = m_p->userBySession[package.session()];
-    yf::AuthSimple::Rep::PasswordAndDBs pdb = m_p->userRegister[user];
+    const yf::AuthSimple::Rep::PasswordAndDBs &pdb =
+        m_p->userRegister.find(user)->second;
     for (int i = 0; i < req->num_databaseNames; i++) {
         if (!contains(pdb.dbs, req->databaseNames[i]) &&
             !contains(pdb.dbs, "*")) {
@@ -391,7 +440,11 @@ void yf::AuthSimple::check_targets(mp::Package & package) const
 
     std::string password;
     std::string user = get_user(initReq, password);
-    std::list<std::string> authorisedTargets = m_p->targetsByUser[user];
+    std::list<std::string> authorisedTargets;
+    std::map<std::string, std::list<std::string> >::const_iterator it =
+        m_p->targetsByUser.find(user);
+    if (it != m_p->targetsByUser.end())
+        authorisedTargets = it->second;
 
     std::list<std::string> targets;
     Z_OtherInformation **otherInfo = &initReq->otherInfo;
