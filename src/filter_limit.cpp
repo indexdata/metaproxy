@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <time.h>
 #include <yaz/log.h>
 #include <yazpp/timestat.h>
+#include <boost/shared_ptr.hpp>
 #include <metaproxy/package.hpp>
 #include <metaproxy/util.hpp>
 #ifdef _WIN32
@@ -48,8 +49,9 @@ namespace metaproxy_1 {
             void process(metaproxy_1::Package & package);
             void configure(const xmlNode * ptr);
         private:
+            typedef boost::shared_ptr<Limit::Ses> SesPtr;
             boost::mutex m_session_mutex;
-            std::map<mp::Session,Limit::Ses *> m_sessions;
+            std::map<mp::Session,SesPtr> m_sessions;
             int m_bw_max;
             int m_pdu_max;
             int m_search_max;
@@ -126,24 +128,23 @@ void yf::Limit::Impl::configure(const xmlNode *ptr)
     }
 }
 
+// Caps a requested number of records.
+static void limit_records(Odr_int *n, int max)
+{
+    if (n && *n > max)
+        *n = max;
+}
+
 void yf::Limit::Impl::process(mp::Package &package)
 {
     int sz = 0;
     {
         boost::mutex::scoped_lock scoped_lock(m_session_mutex);
 
-        yf::Limit::Ses *ses = 0;
-
-        std::map<mp::Session,yf::Limit::Ses *>::iterator it =
-            m_sessions.find(package.session());
-        if (it != m_sessions.end())
-            ses = it->second;
-        else
-        {
-            ses = new yf::Limit::Ses;
-            m_sessions[package.session()] = ses;
-        }
-
+        // A closed session gets no entry: it would never be removed.
+        if (!package.session().is_closed() &&
+            m_sessions.find(package.session()) == m_sessions.end())
+            m_sessions[package.session()] = SesPtr(new yf::Limit::Ses);
 
         Z_GDU *gdu = package.request().get();
         if (gdu && gdu->which == Z_GDU_Z3950)
@@ -151,16 +152,27 @@ void yf::Limit::Impl::process(mp::Package &package)
             sz += package.request().get_size();
             // we're getting a Z39.50 package
             Z_APDU *apdu = gdu->u.z3950;
-            if (apdu->which == Z_APDU_searchRequest)
-                ses->search_stat.add_bytes(1);
+            std::map<mp::Session,SesPtr>::iterator it =
+                m_sessions.find(package.session());
+            if (apdu->which == Z_APDU_searchRequest &&
+                it != m_sessions.end())
+                it->second->search_stat.add_bytes(1);
             if (m_max_record_retrieve)
             {
                 if (apdu->which == Z_APDU_presentRequest)
                 {
                     Z_PresentRequest *pr = apdu->u.presentRequest;
-                    if (pr->numberOfRecordsRequested &&
-                        *pr->numberOfRecordsRequested > m_max_record_retrieve)
-                        *pr->numberOfRecordsRequested = m_max_record_retrieve;
+                    limit_records(pr->numberOfRecordsRequested,
+                                  m_max_record_retrieve);
+                }
+                else if (apdu->which == Z_APDU_searchRequest)
+                {
+                    // records returned with the search response
+                    Z_SearchRequest *sr = apdu->u.searchRequest;
+                    limit_records(sr->smallSetUpperBound,
+                                  m_max_record_retrieve);
+                    limit_records(sr->mediumSetPresentNumber,
+                                  m_max_record_retrieve);
                 }
             }
         }
@@ -170,43 +182,36 @@ void yf::Limit::Impl::process(mp::Package &package)
     {
         boost::mutex::scoped_lock scoped_lock(m_session_mutex);
 
-        yf::Limit::Ses *ses = 0;
-
-        std::map<mp::Session,yf::Limit::Ses *>::iterator it =
+        // The entry may be gone: a close of the session processed
+        // while this package was moving.
+        std::map<mp::Session,SesPtr>::iterator it =
             m_sessions.find(package.session());
-        if (it != m_sessions.end())
-            ses = it->second;
-        else
+        if (it != m_sessions.end() && package.session().is_closed())
+            m_sessions.erase(it);
+        else if (it != m_sessions.end())
         {
-            ses = new yf::Limit::Ses;
-            m_sessions[package.session()] = ses;
-        }
+            SesPtr ses = it->second;
+            sz += package.response().get_size();
 
-        sz += package.response().get_size();
+            ses->bw_stat.add_bytes(sz);
+            ses->pdu_stat.add_bytes(1);
 
-        ses->bw_stat.add_bytes(sz);
-        ses->pdu_stat.add_bytes(1);
+            int bw_total = ses->bw_stat.get_total();
+            int pdu_total = ses->pdu_stat.get_total();
+            int search_total = ses->search_stat.get_total();
 
-        int bw_total = ses->bw_stat.get_total();
-        int pdu_total = ses->pdu_stat.get_total();
-        int search_total = ses->search_stat.get_total();
-
-        if (m_search_max)
-            reduce += search_total / m_search_max;
-        if (m_bw_max)
-            reduce += (bw_total/m_bw_max);
-        if (m_pdu_max)
-        {
-            if (pdu_total > m_pdu_max)
+            if (m_search_max)
+                reduce += search_total / m_search_max;
+            if (m_bw_max)
+                reduce += (bw_total/m_bw_max);
+            if (m_pdu_max)
             {
-                int nreduce = (m_pdu_max >= 60) ? 1 : 60/m_pdu_max;
-                reduce = (reduce > nreduce) ? reduce : nreduce;
+                if (pdu_total > m_pdu_max)
+                {
+                    int nreduce = (m_pdu_max >= 60) ? 1 : 60/m_pdu_max;
+                    reduce = (reduce > nreduce) ? reduce : nreduce;
+                }
             }
-        }
-        if (package.session().is_closed())
-        {
-            m_sessions.erase(package.session());
-            delete ses;
         }
     }
     if (reduce)
