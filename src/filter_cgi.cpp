@@ -30,6 +30,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
+#include <dirent.h>
+#include <time.h>
 #include <yaz/poll.h>
 #include <sstream>
 #include <vector>
@@ -75,8 +78,9 @@ yf::CGI::Rep::~Rep()
     std::map<pid_t,pid_t>::const_iterator it;
     boost::mutex::scoped_lock lock(m_mutex);
 
+    // each child runs in a process group of its own
     for (it = children.begin(); it != children.end(); it++)
-        kill(it->second, SIGTERM);
+        kill(-it->second, SIGTERM);
 }
 
 yf::CGI::~CGI()
@@ -157,18 +161,59 @@ void yf::CGI::Rep::prepare(Z_HTTP_Request *hreq, const CGI::Exec *it,
         file = it->program;
     else
     {
-        dir.assign(it->program, 0, slash);
+        dir.assign(it->program, 0, slash == 0 ? 1 : slash);
         file.assign(it->program, slash + 1, std::string::npos);
     }
 }
 
+#if !HAVE_CLOSEFROM
+// Without closefrom, the child closes descriptors one by one, up to
+// this bound. The limit on open files may have been lowered after
+// higher descriptors were opened, so it is the highest descriptor open,
+// where the system tells, and at least the limit.
+static long fd_bound()
+{
+    long bound = sysconf(_SC_OPEN_MAX);
+    if (bound < 0)
+        bound = 1024;
+    const char *dirs[] = { "/proc/self/fd", "/dev/fd", 0 };
+    for (int i = 0; dirs[i]; i++)
+    {
+        DIR *d = opendir(dirs[i]);
+        if (!d)
+            continue;
+        long highest = -1;
+        struct dirent *e;
+        while ((e = readdir(d)))
+        {
+            char *end;
+            long fd = strtol(e->d_name, &end, 10);
+            if (end != e->d_name && *end == '\0' && fd > highest)
+                highest = fd;
+        }
+        closedir(d);
+        // /dev/fd may show standard input, output and error only
+        if (highest > 2)
+            return highest + 1 > bound ? highest + 1 : bound;
+    }
+#if HAVE_GETRLIMIT
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) == 0 &&
+        rl.rlim_max != RLIM_INFINITY && (long) rl.rlim_max > bound)
+        bound = (long) rl.rlim_max;
+#endif
+    return bound;
+}
+#endif
+
 // In the child: runs the CGI program with in as standard input and out
-// as standard output, and no other descriptors open but standard error.
-// Only async-signal-safe calls.
+// as standard output, and no other descriptors open but standard error,
+// in a process group of its own. Only async-signal-safe calls.
 static void exec_child(int in, int out, long max_fd, const char *root,
                        const char *dir, const char *file,
                        char *const argv[], char *const envp[])
 {
+    setpgid(0, 0);
     // out of the way of 0 and 1, which they might be
     in = fcntl(in, F_DUPFD, 3);
     out = fcntl(out, F_DUPFD, 3);
@@ -190,15 +235,16 @@ static void exec_child(int in, int out, long max_fd, const char *root,
 }
 
 // Waits for the CGI child to exit. Unless kill_now is set, it gets a
-// second for that; then it is sent SIGTERM, and a second later
-// SIGKILL, so a program that does not exit cannot hold the thread.
+// second for that; then its process group, which holds the processes
+// it started too, is sent SIGTERM, and a second later SIGKILL, so a
+// program that does not exit cannot hold the thread.
 static void reap_child(pid_t pid, bool kill_now)
 {
     int sig = kill_now ? SIGTERM : 0;
     for (;;)
     {
         if (sig)
-            kill(pid, sig);
+            kill(-pid, sig);
         if (sig == SIGKILL)
             break;
         for (int i = 0; i < 100; i++)
@@ -256,9 +302,11 @@ void yf::CGI::process(mp::Package &package) const
             char *argv[2];
             argv[0] = const_cast<char *>(file.c_str());
             argv[1] = 0;
-            long max_fd = sysconf(_SC_OPEN_MAX);
-            if (max_fd < 0)
-                max_fd = 1024;
+#if HAVE_CLOSEFROM
+            long max_fd = 0;
+#else
+            long max_fd = fd_bound();
+#endif
 
             // The request goes through a socket, so that writing to a
             // program that has exited does not raise SIGPIPE.
@@ -288,6 +336,9 @@ void yf::CGI::process(mp::Package &package) const
                 exec_child(fds_request[0], fds_response[1], max_fd,
                            m_p->documentroot.c_str(), dir.c_str(),
                            file.c_str(), argv, &envp[0]);
+            // also here, so that the group exists before it is signaled
+            if (pid > 0)
+                setpgid(pid, pid);
             close(fds_request[0]);
             close(fds_response[1]);
             if (pid == -1)
@@ -308,6 +359,9 @@ void yf::CGI::process(mp::Package &package) const
             fcntl(fds_request[1], F_SETFL, O_NONBLOCK);
             int no_write = 0;
             bool timed_out = false;
+            // the program is ended if it writes nothing for this long
+            const int output_timeout = 60;
+            time_t last_output = time(0);
             if (hreq->content_len <= 0)
                 shutdown(fds_request[1], SHUT_WR);  // no input
             while (1)
@@ -322,12 +376,17 @@ void yf::CGI::process(mp::Package &package) const
                     fds[1].input_mask = yaz_poll_write;
                     num = 2;
                 }
-                int r = yaz_poll(fds, num, 60, 0);
-                if (r == 0)
+                // Only output counts: a program that reads its input
+                // slowly must still answer in time.
+                int left = output_timeout - (int) (time(0) - last_output);
+                if (left <= 0)
                 {
                     timed_out = true;
                     break;
                 }
+                int r = yaz_poll(fds, num, left, 0);
+                if (r == 0)
+                    continue;
                 if (r < 0)
                 {
                     if (errno == EINTR)
@@ -347,6 +406,7 @@ void yf::CGI::process(mp::Package &package) const
                         break;
                     }
                     wrbuf_write(w, buf, rd);
+                    last_output = time(0);
                 }
                 if (num == 2 &&
                     fds[1].output_mask & (yaz_poll_write|yaz_poll_except))
