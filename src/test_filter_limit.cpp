@@ -45,12 +45,12 @@ class FilterBackend: public mp::filter::Base {
     mutable boost::condition m_cond;
     mutable bool m_entered, m_released;
 public:
-    mutable Odr_int small, medium, present;
+    mutable Odr_int small_bound, medium_number, present;
     mutable std::string present_esn;
     Odr_int hits;
     bool hold;
     FilterBackend() : m_entered(false), m_released(false),
-                      small(0), medium(0), present(0), hits(10),
+                      small_bound(0), medium_number(0), present(0), hits(10),
                       hold(false) {}
     void process(mp::Package &package) const {
         Z_GDU *gdu = package.request().get();
@@ -60,8 +60,8 @@ public:
         Z_APDU *apdu = gdu->u.z3950;
         if (apdu->which == Z_APDU_searchRequest)
         {
-            small = *apdu->u.searchRequest->smallSetUpperBound;
-            medium = *apdu->u.searchRequest->mediumSetPresentNumber;
+            small_bound = *apdu->u.searchRequest->smallSetUpperBound;
+            medium_number = *apdu->u.searchRequest->mediumSetPresentNumber;
             if (hold)
             {
                 boost::mutex::scoped_lock lock(m_mutex);
@@ -169,7 +169,8 @@ static Z_ElementSetNames *esn(mp::odr &odr, const char *name)
     return e;
 }
 
-static Z_APDU *search_request(mp::odr &odr, Odr_int small, Odr_int medium)
+static Z_APDU *search_request(mp::odr &odr, Odr_int small_bound,
+                              Odr_int medium_number)
 {
     Z_APDU *apdu = zget_APDU(odr, Z_APDU_searchRequest);
     mp::util::pqf(odr, apdu, "x");
@@ -177,9 +178,9 @@ static Z_APDU *search_request(mp::odr &odr, Odr_int small, Odr_int medium)
     apdu->u.searchRequest->databaseNames = (char **)
         odr_malloc(odr, sizeof(char *));
     apdu->u.searchRequest->databaseNames[0] = odr_strdup(odr, "Default");
-    *apdu->u.searchRequest->smallSetUpperBound = small;
+    *apdu->u.searchRequest->smallSetUpperBound = small_bound;
     *apdu->u.searchRequest->largeSetLowerBound = 1000;
-    *apdu->u.searchRequest->mediumSetPresentNumber = medium;
+    *apdu->u.searchRequest->mediumSetPresentNumber = medium_number;
     return apdu;
 }
 
@@ -205,8 +206,8 @@ BOOST_AUTO_TEST_CASE( test_filter_limit_retrieve )
 
     // within the limit: the search goes as it is
     send(router, session, search_request(odr, 3, 0));
-    BOOST_CHECK_EQUAL(backend.small, 3);
-    BOOST_CHECK_EQUAL(backend.medium, 0);
+    BOOST_CHECK_EQUAL(backend.small_bound, 3);
+    BOOST_CHECK_EQUAL(backend.medium_number, 0);
     BOOST_CHECK_EQUAL(backend.present, 0);
 
     Z_APDU *apdu = zget_APDU(odr, Z_APDU_presentRequest);
@@ -242,8 +243,8 @@ BOOST_AUTO_TEST_CASE( test_filter_limit_retrieve_piggyback )
     apdu->u.searchRequest->mediumSetElementSetNames = esn(odr, "M");
     BOOST_CHECK_EQUAL(search_records(router, session, apdu, status), 5);
     BOOST_CHECK_EQUAL(status, Z_PresentStatus_partial_1);
-    BOOST_CHECK_EQUAL(backend.small, 0);
-    BOOST_CHECK_EQUAL(backend.medium, 0);
+    BOOST_CHECK_EQUAL(backend.small_bound, 0);
+    BOOST_CHECK_EQUAL(backend.medium_number, 0);
     BOOST_CHECK_EQUAL(backend.present, 5);
     BOOST_CHECK_EQUAL(backend.present_esn, "S");
     // the request is as the client sent it

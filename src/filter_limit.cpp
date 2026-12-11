@@ -137,16 +137,16 @@ static void limit_records(Odr_int *n, int max)
 
 // The piggyback settings of a search request.
 struct Piggyback {
-    Odr_int small, large, medium;
+    Odr_int small_bound, large_bound, medium_number;
     void get(const Z_SearchRequest *sr) {
-        small = *sr->smallSetUpperBound;
-        large = *sr->largeSetLowerBound;
-        medium = *sr->mediumSetPresentNumber;
+        small_bound = *sr->smallSetUpperBound;
+        large_bound = *sr->largeSetLowerBound;
+        medium_number = *sr->mediumSetPresentNumber;
     }
     void set(Z_SearchRequest *sr) const {
-        *sr->smallSetUpperBound = small;
-        *sr->largeSetLowerBound = large;
-        *sr->mediumSetPresentNumber = medium;
+        *sr->smallSetUpperBound = small_bound;
+        *sr->largeSetLowerBound = large_bound;
+        *sr->mediumSetPresentNumber = medium_number;
     }
 };
 
@@ -249,9 +249,9 @@ void yf::Limit::Impl::process(mp::Package &package)
                     // and this filter presents them.
                     Z_SearchRequest *sr = apdu->u.searchRequest;
                     piggyback.get(sr);
-                    if (piggyback.small - 1 > m_max_record_retrieve ||
-                        (piggyback.medium > m_max_record_retrieve &&
-                         piggyback.large >= piggyback.small))
+                    if (piggyback.small_bound - 1 > m_max_record_retrieve ||
+                        (piggyback.medium_number > m_max_record_retrieve &&
+                         piggyback.large_bound >= piggyback.small_bound))
                     {
                         piggyback_sr = sr;
                         *sr->smallSetUpperBound = 0;
