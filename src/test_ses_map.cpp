@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <stdexcept>
 
 #include <metaproxy/package.hpp>
+#include <metaproxy/session.hpp>
 
 #include <map>
 
@@ -73,6 +74,52 @@ BOOST_AUTO_TEST_CASE( test_ses_map_1 )
     }
 }
 
+// exist must lock the map like create and release, or a lookup
+// races with a change of the map.
+struct SessionMapWriter {
+    mp::session_map<int> &map;
+    void operator() () {
+        for (int i = 0; i < 30000; i++)
+        {
+            mp::Session s;
+            int v = i;
+            map.create(v, s);
+            map.release(s);
+        }
+    }
+};
+
+struct SessionMapReader {
+    mp::session_map<int> &map;
+    const mp::Session &s;
+    int &found;
+    void operator() () {
+        for (int i = 0; i < 30000; i++)
+            if (map.exist(s))
+                found++;
+    }
+};
+
+BOOST_AUTO_TEST_CASE( test_session_map_threads )
+{
+    mp::session_map<int> map;
+    mp::Session kept;
+    int v = 1;
+    map.create(v, kept);
+    int found1 = 0, found2 = 0;
+    SessionMapWriter w = { map };
+    SessionMapReader r1 = { map, kept, found1 };
+    SessionMapReader r2 = { map, kept, found2 };
+    boost::thread t1(w), t2(w), t3(r1), t4(r2);
+    t1.join();
+    t2.join();
+    t3.join();
+    t4.join();
+    BOOST_CHECK_EQUAL(found1, 30000);
+    BOOST_CHECK_EQUAL(found2, 30000);
+    map.release(kept);
+    BOOST_CHECK(!map.exist(kept));
+}
 
 /*
  * Local variables:
