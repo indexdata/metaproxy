@@ -12,6 +12,8 @@ The Z39.50 is set, instead via the new x-target SRU parameter .
       <port>@:9000</port>
     </filter>
     <filter id="sru" type="sru_z3950">
+      <!-- the target comes from the x-target parameter of each request -->
+      <allow-x-target>true</allow-x-target>
       <database name="Default"/>
     </filter>
     <filter id="retrieve" type="record_transform">
