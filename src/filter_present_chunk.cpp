@@ -20,6 +20,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "filter_present_chunk.hpp"
 
 #include <time.h>
+#include <string.h>
+#include <limits>
 #include <yaz/log.h>
 #include <yaz/copy_types.h>
 #include <metaproxy/package.hpp>
@@ -98,11 +100,23 @@ void yf::PresentChunk::Impl::chunk_it(mp::Package &package,
     Odr_int total = *pr->numberOfRecordsRequested;
     Odr_int start = *pr->resultSetStartPoint;
     Odr_int offset = 0;
+
+    // Both counts come from the client. Leave a request that cannot be
+    // chunked to the backend, which diagnoses it.
+    if (total < 1 || start < 1 ||
+        total > std::numeric_limits<Odr_int>::max() - start)
+    {
+        package.move();
+        return;
+    }
+    // The list grows with the records that arrive; total may be huge.
+    // It must not be NULL, even with no records, to be encoded.
+    Odr_int capacity = 1;
     Z_NamePlusRecordList *npl = (Z_NamePlusRecordList *)
         odr_malloc(odr, sizeof(*npl));
-    npl->num_records = total;
+    npl->num_records = 0;
     npl->records = (Z_NamePlusRecord **)
-        odr_malloc(odr, sizeof(*npl->records) * total);
+        odr_malloc(odr, sizeof(*npl->records) * capacity);
     while (offset < total)
     {
         Odr_int left = total - offset;
@@ -135,14 +149,36 @@ void yf::PresentChunk::Impl::chunk_it(mp::Package &package,
             {
                 Z_NamePlusRecordList *nprl =
                     pres->records->u.databaseOrSurDiagnostics;
-                int i;
-                for (i = 0; i < nprl->num_records; i++)
+                // The backend may return more records than requested,
+                // or none, which would repeat this request forever.
+                Odr_int n = nprl->num_records;
+                if (n > left)
+                    n = left;
+                if (n <= 0)
+                    break;
+                if (offset + n > capacity)
+                {
+                    Odr_int new_capacity = 2 * capacity;
+                    if (new_capacity < offset + n)
+                        new_capacity = offset + n;
+                    if (new_capacity > total)
+                        new_capacity = total;
+                    Z_NamePlusRecord **records = (Z_NamePlusRecord **)
+                        odr_malloc(odr, sizeof(*records) * new_capacity);
+                    if (offset)
+                        memcpy(records, npl->records,
+                               sizeof(*records) * offset);
+                    npl->records = records;
+                    capacity = new_capacity;
+                }
+                Odr_int i;
+                for (i = 0; i < n; i++)
                 {
                     ODR o = odr;
                     npl->records[offset+i] = yaz_clone_z_NamePlusRecord(
                         nprl->records[i], o->mem);
                 }
-                offset += nprl->num_records;
+                offset += n;
             }
             else
             {
