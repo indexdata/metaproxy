@@ -14,6 +14,7 @@ TEST_PROGRAMS = \
     $(BINDIR)\test_filter_frontend_net.exe \
     $(BINDIR)\test_filter_log.exe \
     $(BINDIR)\test_filter_multi.exe \
+    $(BINDIR)\test_filter_present_chunk.exe \
     $(BINDIR)\test_filter_query_rewrite.exe \
     $(BINDIR)\test_filter_record_transform.exe \
     $(BINDIR)\test_filter_rewrite.exe \
