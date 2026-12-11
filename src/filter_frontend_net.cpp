@@ -69,7 +69,8 @@ namespace metaproxy_1 {
             std::string port;
             std::string route;
             std::string cert_fname;
-            int max_recv_bytes;
+            int max_recv_bytes;  // 0: the default of YAZ
+            Port() : max_recv_bytes(0) {}
         };
         class FrontendNet::IP_Pattern {
             friend class Rep;
