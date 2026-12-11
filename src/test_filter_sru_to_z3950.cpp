@@ -25,6 +25,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <iostream>
 #include <stdexcept>
+#include <string.h>
+
+#include <yaz/oid_db.h>
 
 #define BOOST_TEST_MAIN
 #define BOOST_TEST_DYN_LINK
@@ -36,6 +39,148 @@ namespace mp = metaproxy_1;
 using namespace mp::util;
 
 
+
+// Backend for sru_z3950: init and search succeed with 100 hits; a
+// present is answered as the mode says.
+class PresentBackend : public mp::filter::Base {
+public:
+    enum Mode { Exact, More, None, NotOctet };
+    PresentBackend(Mode mode) : m_mode(mode) {}
+    void process(mp::Package &package) const
+    {
+        Z_GDU *gdu = package.request().get();
+        if (!gdu || gdu->which != Z_GDU_Z3950)
+            return;
+        mp::odr odr;
+        Z_APDU *apdu = gdu->u.z3950;
+        if (apdu->which == Z_APDU_initRequest)
+            package.response() = odr.create_initResponse(apdu, 0, 0);
+        else if (apdu->which == Z_APDU_searchRequest)
+        {
+            Z_APDU *res = odr.create_searchResponse(apdu, 0, 0);
+            *res->u.searchResponse->resultCount = 100;
+            package.response() = res;
+        }
+        else if (apdu->which == Z_APDU_presentRequest)
+        {
+            int n = (int) *apdu->u.presentRequest->numberOfRecordsRequested;
+            if (m_mode == More)
+                n += 50;
+            else if (m_mode == None)
+                n = 0;
+            Z_APDU *res = odr.create_presentResponse(apdu, 0, 0);
+            Z_PresentResponse *pr = res->u.presentResponse;
+            Z_Records *recs = (Z_Records *) odr_malloc(odr, sizeof(*recs));
+            recs->which = Z_Records_DBOSD;
+            recs->u.databaseOrSurDiagnostics = (Z_NamePlusRecordList *)
+                odr_malloc(odr, sizeof(Z_NamePlusRecordList));
+            recs->u.databaseOrSurDiagnostics->num_records = n;
+            recs->u.databaseOrSurDiagnostics->records = (Z_NamePlusRecord **)
+                odr_malloc(odr, sizeof(Z_NamePlusRecord *) * (n + 1));
+            for (int i = 0; i < n; i++)
+            {
+                const char *xml = "<r>x</r>";
+                Z_NamePlusRecord *npr = (Z_NamePlusRecord *)
+                    odr_malloc(odr, sizeof(*npr));
+                Z_External *ext = (Z_External *) odr_malloc(odr, sizeof(*ext));
+                memset(ext, 0, sizeof(*ext));
+                ext->direct_reference = odr_oiddup(odr, yaz_oid_recsyn_xml);
+                if (m_mode == NotOctet)
+                {
+                    // An OCTET STRING "<r/>" as single-ASN1-type
+                    ext->which = Z_External_single;
+                    ext->u.single_ASN1_type =
+                        odr_create_Odr_oct(odr, "\x04\x04<r/>", 6);
+                }
+                else
+                {
+                    ext->which = Z_External_octet;
+                    ext->u.octet_aligned =
+                        odr_create_Odr_oct(odr, xml, strlen(xml));
+                }
+                npr->databaseName = 0;
+                npr->which = Z_NamePlusRecord_databaseRecord;
+                npr->u.databaseRecord = ext;
+                recs->u.databaseOrSurDiagnostics->records[i] = npr;
+            }
+            pr->records = recs;
+            *pr->numberOfRecordsReturned = n;
+            package.response() = res;
+        }
+    }
+    void configure(const xmlNode *ptr, bool test_only, const char *path) {}
+private:
+    Mode m_mode;
+};
+
+static int count(const std::string &s, const char *what)
+{
+    int n = 0;
+    for (size_t pos = s.find(what); pos != std::string::npos;
+         pos = s.find(what, pos + 1))
+        n++;
+    return n;
+}
+
+// Sends an SRU searchRetrieve for maximumRecords records and returns
+// the body of the HTTP response.
+static std::string sru_search(PresentBackend::Mode mode, int max_recs)
+{
+    mp::RouterChain router;
+    mp::filter::SRUtoZ3950 sru;
+    PresentBackend backend(mode);
+    router.append(sru);
+    router.append(backend);
+
+    mp::odr odr;
+    std::string uri = "http://localhost/Default?version=1.2"
+        "&operation=searchRetrieve&query=x&maximumRecords="
+        + mp::util::to_string(max_recs);
+    mp::Package pack;
+    Z_GDU *req = z_get_HTTP_Request_uri(odr, uri.c_str(), 0, 0);
+    req->u.HTTP_Request->method = odr_strdup(odr, "GET");
+    pack.request() = req;
+    pack.router(router).move();
+
+    Z_GDU *gdu = pack.response().get();
+    BOOST_REQUIRE(gdu && gdu->which == Z_GDU_HTTP_Response);
+    Z_HTTP_Response *hres = gdu->u.HTTP_Response;
+    BOOST_REQUIRE_EQUAL(hres->code, 200);
+    return std::string(hres->content_buf, hres->content_len);
+}
+
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present )
+{
+    std::string body = sru_search(PresentBackend::Exact, 5);
+    BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), 5);
+    BOOST_CHECK_EQUAL(count(body, "&lt;r&gt;x&lt;/r&gt;")
+                      + count(body, "<r>x</r>"), 5);
+}
+
+// A backend that returns more records than requested must not make
+// the response hold more than maximumRecords.
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present_more )
+{
+    std::string body = sru_search(PresentBackend::More, 5);
+    BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), 5);
+}
+
+// A backend that returns no records must not make sru_z3950 send the
+// same present again forever.
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present_none )
+{
+    std::string body = sru_search(PresentBackend::None, 5);
+    BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), 0);
+}
+
+// An XML record that is not octet-aligned is not read as one: it is
+// returned as a surrogate diagnostic.
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present_not_octet )
+{
+    std::string body = sru_search(PresentBackend::NotOctet, 2);
+    BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), 2);
+    BOOST_CHECK_EQUAL(count(body, "info:srw/diagnostic/1/67"), 2);
+}
 
 BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_1 )
 {
