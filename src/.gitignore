@@ -32,6 +32,7 @@ test_router_flexml
 test_ses_map
 test_session1
 test_session2
+test_sru_util
 test_thread_pool_observer
 test_util
 test_xmlutil
