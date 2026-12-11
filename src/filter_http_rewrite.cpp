@@ -208,18 +208,28 @@ void yf::HttpRewrite::Phase::read_skip_headers(Z_HTTP_Request *hreq,
             continue; // should not happen
         std::string page(hv,p);
         std::string link(p+1);
-        boost::regex pagere(page);
-        if ( boost::regex_search(url, pagere) )
+        // The patterns come from the client. boost::regex throws for an
+        // invalid pattern, and for a search that becomes too complex;
+        // uncaught, that ends the process.
+        try
         {
-            yaz_log(YLOG_LOG,"SkipLink '%s' matches URL %s",
-                    page.c_str(), url.c_str() );
-            boost::regex linkre(link);
-            skip_list.push_back(linkre);
+            boost::regex pagere(page);
+            if ( boost::regex_search(url, pagere) )
+            {
+                yaz_log(YLOG_LOG,"SkipLink '%s' matches URL %s",
+                        page.c_str(), url.c_str() );
+                boost::regex linkre(link);
+                skip_list.push_back(linkre);
+            }
+            else
+            {
+                yaz_log(YLOG_LOG,"SkipLink ignored, '%s' does not match '%s'",
+                        url.c_str(), page.c_str() );
+            }
         }
-        else
+        catch (std::exception &e)
         {
-            yaz_log(YLOG_LOG,"SkipLink ignored, '%s' does not match '%s'",
-                    url.c_str(), page.c_str() );
+            yaz_log(YLOG_WARN, "SkipLink '%s' ignored: %s", hv, e.what());
         }
     }
 }
@@ -615,10 +625,17 @@ bool yf::HttpRewrite::Rule::test_patterns(
         bool skipthis = false;
         std::list<boost::regex>::iterator si = skip_list.begin();
         for ( ; si != skip_list.end(); si++) {
-            if ( boost::regex_search(bwhat.str(0), *si) )
+            try
             {
-                skipthis = true;
-                break;
+                if ( boost::regex_search(bwhat.str(0), *si) )
+                {
+                    skipthis = true;
+                    break;
+                }
+            }
+            catch (std::exception &e)
+            {   // a client pattern too complex to match: no skip
+                yaz_log(YLOG_WARN, "SkipLink pattern failed: %s", e.what());
             }
         }
         //prepare replacement string

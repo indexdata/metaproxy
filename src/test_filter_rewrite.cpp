@@ -232,6 +232,84 @@ BOOST_AUTO_TEST_CASE( test_filter_rewrite_1 )
     }
 }
 
+// X-Metaproxy-SkipLink patterns come from the client: one that does not
+// compile, or that is too complex to match, must be ignored, not end
+// the process with an exception.
+BOOST_AUTO_TEST_CASE( test_filter_rewrite_skiplink_bad_regex )
+{
+    mp::RouterChain router;
+    mp::filter::HttpRewrite fhr;
+
+    std::string xmlconf =
+        "<?xml version='1.0'?>\n"
+        "<filter xmlns='http://indexdata.com/metaproxy'\n"
+        "        id='rewrite1' type='http_rewrite'>\n"
+        " <response>\n"
+        "  <rule name=\"url\">\n"
+        "     <rewrite from='http://targetsite/(?&lt;p>[a-z0-9.]*)'\n"
+        "              to='http://proxy/${p}'/>\n"
+        "  </rule>\n"
+        "  <content type=\"html\" mime=\"text/html\">\n"
+        "    <within attr=\"href\" rule=\"url\"/>\n"
+        "  </content>\n"
+        " </response>\n"
+        "</filter>\n";
+    xmlDocPtr doc = xmlParseMemory(xmlconf.c_str(), xmlconf.size());
+    BOOST_REQUIRE(doc);
+    fhr.configure(xmlDocGetRootElement(doc), true, "");
+    xmlFreeDoc(doc);
+    router.append(fhr);
+
+    mp::Package pack;
+    mp::odr odr;
+    Z_GDU *gdu_req = z_get_HTTP_Request_uri(odr,
+        "http://proxy/page1.html", 0, 1);
+    Z_HTTP_Request *hreq = gdu_req->u.HTTP_Request;
+    // a page pattern that does not compile
+    z_HTTP_header_add(odr, &hreq->headers, "X-Metaproxy-SkipLink", "( x");
+    // a link pattern that does not compile
+    z_HTTP_header_add(odr, &hreq->headers, "X-Metaproxy-SkipLink",
+                      "page1 [x");
+    // a link pattern that backtracks exponentially on the long link
+    z_HTTP_header_add(odr, &hreq->headers, "X-Metaproxy-SkipLink",
+                      "page1 (a|aa)*(a|aa)*(a|aa)*c$");
+    pack.request() = gdu_req;
+
+    std::string body =
+        "<html><body>"
+        "<a href=\"http://targetsite/page2.html\">x</a>"
+        "<a href=\"http://targetsite/"
+        + std::string(40, 'a') + "b\">y</a>"
+        "</body></html>";
+    std::string resp_buf =
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/html\r\n"
+        "Content-Length: " + mp::util::to_string(body.length()) + "\r\n"
+        "\r\n" + body;
+
+    Z_GDU *gdu_res;
+    mp::odr dec(ODR_DECODE);
+    odr_setbuf(dec, (char *) resp_buf.c_str(), resp_buf.length(), 0);
+    BOOST_REQUIRE(z_GDU(dec, &gdu_res, 0, 0));
+    pack.response() = gdu_res;
+
+    try
+    {
+        pack.router(router).move();
+    }
+    catch (std::exception &e)
+    {
+        BOOST_ERROR(std::string("exception: ") + e.what());
+        return;
+    }
+    Z_GDU *gdu = pack.response().get();
+    BOOST_REQUIRE(gdu && gdu->which == Z_GDU_HTTP_Response);
+    std::string result(gdu->u.HTTP_Response->content_buf,
+                       gdu->u.HTTP_Response->content_len);
+    BOOST_CHECK(result.find("http://proxy/page2.html") != std::string::npos);
+    BOOST_CHECK(result.find("targetsite") == std::string::npos);
+}
+
 BOOST_AUTO_TEST_CASE( test_filter_rewrite_2 )
 {
     try
