@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <fcntl.h>
 #include <signal.h>
 #include <errno.h>
+#include <string.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -234,28 +235,40 @@ static void exec_child(int in, int out, long max_fd, const char *root,
     _exit(127);
 }
 
+// Whether the CGI child has exited, waiting up to a second for it. It
+// is not reaped, so that its process group cannot go to another
+// process while it is still signaled.
+static bool child_exits(pid_t pid)
+{
+    for (int i = 0; i < 100; i++)
+    {
+        siginfo_t info;
+        memset(&info, 0, sizeof info);
+        if (waitid(P_PID, pid, &info, WEXITED | WNOHANG | WNOWAIT) == -1)
+        {
+            if (errno != EINTR)
+                return true;  // not our child any more
+        }
+        else if (info.si_pid == pid)
+            return true;
+        usleep(10000);
+    }
+    return false;
+}
+
 // Waits for the CGI child to exit. Unless kill_now is set, it gets a
-// second for that; then its process group, which holds the processes
-// it started too, is sent SIGTERM, and a second later SIGKILL, so a
-// program that does not exit cannot hold the thread.
+// second for that, and the processes it started are left alone. If it
+// does not exit, its process group, which holds those processes too,
+// is sent SIGTERM, and a second later SIGKILL, also if the child itself
+// has exited by then: a process that ignores SIGTERM must not live on.
+// So a program that does not exit cannot hold the thread.
 static void reap_child(pid_t pid, bool kill_now)
 {
-    int sig = kill_now ? SIGTERM : 0;
-    for (;;)
+    if (kill_now || !child_exits(pid))
     {
-        if (sig)
-            kill(-pid, sig);
-        if (sig == SIGKILL)
-            break;
-        for (int i = 0; i < 100; i++)
-        {
-            int status;
-            pid_t r = waitpid(pid, &status, WNOHANG);
-            if (r == pid || (r == -1 && errno != EINTR))
-                return;
-            usleep(10000);
-        }
-        sig = sig ? SIGKILL : SIGTERM;
+        kill(-pid, SIGTERM);
+        child_exits(pid);
+        kill(-pid, SIGKILL);
     }
     int status;
     while (waitpid(pid, &status, 0) == -1 && errno == EINTR)
