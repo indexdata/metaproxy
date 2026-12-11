@@ -293,6 +293,27 @@ BOOST_AUTO_TEST_CASE( test_filter_auth_simple_user_and_targets )
     BOOST_CHECK(d.last_ok);
 }
 
+// The client can disconnect while its init is still on its way to
+// auth_simple. The init must not register the user of the closed
+// session, or the entry stays for good.
+BOOST_AUTO_TEST_CASE( test_filter_auth_simple_init_after_close )
+{
+    AuthChain c(false);
+    {
+        mp::Package pack;
+        pack.session() = c.session;
+        pack.session().close();
+        pack.router(c.router).move();
+    }
+    // c.session is a copy that is still open, as with the init
+    BOOST_CHECK_EQUAL(c.init("u", "pw", 0), Z_APDU_initResponse);
+
+    // a package for the session shows whether auth_simple has its user
+    BOOST_CHECK_EQUAL(c.search("db1"), Z_APDU_close);
+    BOOST_CHECK_EQUAL(c.last_close_reason, Z_Close_securityViolation);
+    BOOST_CHECK_EQUAL(c.backend.searches, 0);
+}
+
 /*
  * Local variables:
  * c-basic-offset: 4

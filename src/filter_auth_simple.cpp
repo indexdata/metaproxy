@@ -21,6 +21,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <metaproxy/filter.hpp>
 #include <metaproxy/package.hpp>
 
+#include <set>
+#include <deque>
 #include <boost/thread/mutex.hpp>
 
 #include <metaproxy/util.hpp>
@@ -53,6 +55,12 @@ namespace metaproxy_1 {
             std::map<std::string, PasswordAndDBs> userRegister;
             std::map<std::string, std::list<std::string> > targetsByUser;
             std::map<mp::Session, std::string> userBySession;
+            // Sessions closed lately, oldest first. A package of a
+            // session, such as an init, can still be on its way when
+            // the session closes; it must not register a user then.
+            std::set<mp::Session> closedSessions;
+            std::deque<mp::Session> closedOrder;
+            static const size_t max_closed = 10000;
             bool discardUnauthorisedTargets;
             Rep() { got_userRegister = false;
                     got_targetRegister = false;
@@ -67,6 +75,28 @@ namespace metaproxy_1 {
                     return false;
                 user = it->second;
                 return true;
+            }
+            void forget_session(const mp::Session &session)
+            {
+                boost::mutex::scoped_lock lock(mutex);
+                userBySession.erase(session);
+                if (closedSessions.insert(session).second)
+                {
+                    closedOrder.push_back(session);
+                    if (closedOrder.size() > max_closed)
+                    {
+                        closedSessions.erase(closedOrder.front());
+                        closedOrder.pop_front();
+                    }
+                }
+            }
+            // Registers the user of a session unless it has closed.
+            void set_session_user(const mp::Session &session,
+                                  const std::string &user)
+            {
+                boost::mutex::scoped_lock lock(mutex);
+                if (closedSessions.find(session) == closedSessions.end())
+                    userBySession[session] = user;
             }
         };
     }
@@ -262,10 +292,7 @@ void yf::AuthSimple::process(mp::Package &package) const
             : m_p(p), package(pack) {}
         ~ForgetClosedSession() {
             if (package.session().is_closed())
-            {
-                boost::mutex::scoped_lock lock(m_p->mutex);
-                m_p->userBySession.erase(package.session());
-            }
+                m_p->forget_session(package.session());
         }
     } forget(m_p.get(), package);
 
@@ -334,10 +361,7 @@ void yf::AuthSimple::process_init(mp::Package &package) const
         // groupId is ignored, in accordance with ancient tradition.
         if (it->second.password == password) {
             // Success!  Remember who the user is for future reference
-            {
-                boost::mutex::scoped_lock lock(m_p->mutex);
-                m_p->userBySession[package.session()] = user;
-            }
+            m_p->set_session_user(package.session(), user);
             if (m_p->got_targetRegister)
                 return check_targets(package);
             return package.move();
