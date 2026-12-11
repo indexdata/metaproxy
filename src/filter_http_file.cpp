@@ -256,9 +256,16 @@ void yf::HttpFile::Rep::fetch_uri(mp::Session &session,
         AreaList::const_iterator it;
         for (it = m_area_list.begin(); it != m_area_list.end(); it++)
         {
-            std::string::size_type l = it->m_url_path_prefix.length();
+            // The prefix must end at a path segment: otherwise /etc
+            // would also take /etc./x or /etc-private/x and join it to
+            // the document root as ./x or -private/x, a file outside it.
+            std::string prefix = it->m_url_path_prefix;
+            while (prefix.length() && prefix[prefix.length() - 1] == '/')
+                prefix.erase(prefix.length() - 1);
+            std::string::size_type l = prefix.length();
 
-            if (path.compare(0, l, it->m_url_path_prefix) == 0)
+            if (path.compare(0, l, prefix) == 0
+                && (path.length() == l || path[l] == '/'))
             {
                 std::string fname = it->m_file_root + path.substr(l);
                 package.log("http_file", YLOG_LOG, "%s", fname.c_str());
