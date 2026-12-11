@@ -100,6 +100,13 @@
    Otherwise similar to <literal>connect-max</literal>.
   </para>
   <para>
+   HTTP responses are sent in the order of the requests. A client that
+   pipelines more than 64 HTTP requests whose responses have not been
+   sent is disconnected, and requests after one that closes the
+   connection (<literal>Connection: close</literal>, or HTTP/1.0
+   without keep-alive) are ignored.
+  </para>
+  <para>
    Element <literal>message</literal> is an optional element. If
    given and non-empty, logging is performed by the frontend_net filter
    (to the log file as given by option -l).

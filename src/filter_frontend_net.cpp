@@ -159,6 +159,9 @@ namespace metaproxy_1 {
             unsigned long m_http_seq_next;
             unsigned long m_http_seq_send;
             bool m_http_closing;
+            // set when a request ends the input: no request after it
+            // is handled, but responses to those before it are sent
+            bool m_http_input_closed;
             std::map<unsigned long, HttpPending> m_http_pending;
         };
         class FrontendNet::ThreadPoolPackage : public mp::IThreadPoolMsg {
@@ -351,6 +354,7 @@ yf::FrontendNet::ZAssocChild::ZAssocChild(
     m_http_seq_next = 0;
     m_http_seq_send = 0;
     m_http_closing = false;
+    m_http_input_closed = false;
     m_delete_flag = false;
     m_package = package;
     m_port = port;
@@ -515,14 +519,45 @@ void yf::FrontendNet::ZAssocChild::report(Z_HTTP_Request *hreq,
     send_http(seq, gdu_res, session.is_closed());
 }
 
+// The most HTTP requests of a connection that may wait for their
+// responses to be sent, those running and those done but waiting for
+// earlier ones. A client that pipelines more is disconnected.
+static const unsigned long max_http_outstanding = 64;
+
+// Whether the response to hreq closes the connection, as
+// create_HTTP_Response decides it.
+static bool http_request_closes(Z_HTTP_Request *hreq)
+{
+    const char *v = z_HTTP_header_lookup(hreq->headers, "Connection");
+    if (!strcmp(hreq->version, "1.0"))
+        return !(v && !strcmp(v, "Keep-Alive"));
+    return v && !strcmp(v, "close");
+}
+
 void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
 {
     // Requests of this session may still be in the thread pool, and
     // their ThreadPoolPackage refers to this object. Never delete this
     // here: a request that is not queued is answered or closed in place
     // and close() lets failNotify delete us when they are all done.
-    if (m_http_closing)
+    if (m_http_closing || m_http_input_closed)
         return;  // a response closes the connection; ignore the rest
+    if (z_pdu && z_pdu->which == Z_GDU_HTTP_Request)
+    {
+        if (m_http_seq_next - m_http_seq_send >= max_http_outstanding)
+        {
+            yaz_log(YLOG_LOG, "%s: more than %lu pipelined HTTP requests;"
+                    " closing", m_peer.c_str(), max_http_outstanding);
+            m_http_closing = true;
+            if (!m_session.is_closed())
+                close();
+            return;
+        }
+        // No request after this one is handled: the client must not
+        // send one, and its response would be lost.
+        if (http_request_closes(z_pdu->u.HTTP_Request))
+            m_http_input_closed = true;
+    }
     mp::Package *p = new mp::Package(m_session, m_origin);
     bool http = false;
     unsigned long http_seq = 0;
@@ -582,6 +617,7 @@ void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
                 mp::odr o;
                 mp::Session session(m_session);
                 Z_GDU *gdu_res = o.create_HTTP_Response(session, hreq, 500);
+                m_http_input_closed = true;
                 send_http(http_seq, gdu_res, true);
                 delete p;
                 return;
