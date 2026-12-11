@@ -14,6 +14,7 @@ TEST_PROGRAMS = \
     $(BINDIR)\test_filter_factory.exe \
     $(BINDIR)\test_filter_frontend_net.exe \
     $(BINDIR)\test_filter_http_file.exe \
+    $(BINDIR)\test_filter_http_rewrite1.exe \
     $(BINDIR)\test_filter_limit.exe \
     $(BINDIR)\test_filter_log.exe \
     $(BINDIR)\test_filter_multi.exe \
