@@ -53,6 +53,7 @@ namespace metaproxy_1 {
             int max_redirects;
             bool x_forwarded_for;
             bool bind_host;
+            bool proxy_header;
             Rep();
         };
     }
@@ -63,6 +64,7 @@ yf::HTTPClient::Rep::Rep()
     max_redirects = 0;
     x_forwarded_for = false;
     bind_host = false;
+    proxy_header = false;
 }
 
 yf::HTTPClient::HTTPClient() : m_p(new Rep)
@@ -82,10 +84,14 @@ void yf::HTTPClient::Rep::proxy(mp::Package &package)
         Z_GDU *res_gdu = 0;
         mp::odr o;
         yaz_url_t yaz_url = yaz_url_create();
+        // The header is never passed on. It may set the proxy only if
+        // allowed: it comes from the client, unless a filter before
+        // this one sets it, and would let the client get around the
+        // configured proxy.
         const char *http_proxy =
             z_HTTP_header_remove(&hreq->headers, "X-Metaproxy-Proxy");
 
-        if (!http_proxy)
+        if (!http_proxy || !proxy_header)
             http_proxy = proxy_host.c_str();
 
         if (*http_proxy)
@@ -197,6 +203,10 @@ void mp::filter::HTTPClient::configure(const xmlNode * ptr, bool test_only,
         else if (!strcmp((const char *) ptr->name, "bind_host"))
         {
             m_p->bind_host = mp::xml::get_bool(ptr, 0);
+        }
+        else if (!strcmp((const char *) ptr->name, "proxy-header"))
+        {
+            m_p->proxy_header = mp::xml::get_bool(ptr, 0);
         }
         else
         {

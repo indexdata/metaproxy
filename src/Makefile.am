@@ -110,6 +110,7 @@ check_PROGRAMS = \
 	test_filter_cql_rpn \
 	test_filter_factory \
 	test_filter_frontend_net \
+	test_filter_http_client \
 	test_filter_http_file \
 	test_filter_http_rewrite1 \
 	test_filter_limit \
@@ -146,6 +147,7 @@ test_filter_bounce_SOURCES = test_filter_bounce.cpp
 test_filter_cql_rpn_SOURCES = test_filter_cql_rpn.cpp
 test_filter_factory_SOURCES = test_filter_factory.cpp
 test_filter_frontend_net_SOURCES = test_filter_frontend_net.cpp
+test_filter_http_client_SOURCES = test_filter_http_client.cpp
 test_filter_http_file_SOURCES = test_filter_http_file.cpp
 test_filter_http_rewrite1_SOURCES = test_filter_http_rewrite1.cpp
 test_filter_limit_SOURCES = test_filter_limit.cpp
