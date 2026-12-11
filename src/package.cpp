@@ -57,8 +57,9 @@ mp::Package & mp::Package::copy_filter(const Package &p)
 
 void mp::Package::copy_route(const Package &p)
 {
+    RoutePos *pos = p.m_route_pos ? p.m_route_pos->clone() : 0;
     delete m_route_pos;
-    m_route_pos = p.m_route_pos->clone();
+    m_route_pos = pos;
 }
 
 void mp::Package::move()
@@ -100,7 +101,9 @@ mp::Origin & mp::Package::origin()
 
 mp::Package & mp::Package::router(const mp::Router &router)
 {
-    m_route_pos = router.createpos();
+    RoutePos *pos = router.createpos();
+    delete m_route_pos;
+    m_route_pos = pos;
     return *this;
 }
 
