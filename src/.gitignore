@@ -15,6 +15,7 @@ test_filter_factory
 test_filter_frontend_net
 test_filter_log
 test_filter_multi
+test_filter_present_chunk
 test_filter_query_rewrite
 test_filter_record_transform
 test_filter_rewrite
