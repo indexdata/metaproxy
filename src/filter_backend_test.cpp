@@ -53,7 +53,8 @@ namespace metaproxy_1 {
             Z_Records *fetch(
                 ODR odr, Odr_oid *preferredRecordSyntax,
                 Z_ElementSetNames *esn,
-                int start, int number, int &error_code, std::string &addinfo,
+                Odr_int start, Odr_int number, int &error_code,
+                std::string &addinfo,
                 int *number_returned, int *next_position);
 
             bool m_support_named_result_sets;
@@ -167,14 +168,19 @@ static Z_OPACRecord *dummy_opac(const char *item_id, const char *element_set_nam
 Z_Records *yf::BackendTest::Rep::fetch(
     ODR odr, Odr_oid *preferredRecordSyntax,
     Z_ElementSetNames *esn,
-    int start, int number, int &error_code, std::string &addinfo,
-    int *number_returned, int *next_position)
+    Odr_int start_req, Odr_int number_req, int &error_code,
+    std::string &addinfo, int *number_returned, int *next_position)
 {
-    if (number + start - 1 > result_set_size || start < 1)
+    // start and number come from the client: check each before use,
+    // so that they fit in an int and cannot overflow
+    if (start_req < 1 || start_req > result_set_size ||
+        number_req < 0 || number_req > result_set_size - start_req + 1)
     {
         error_code = YAZ_BIB1_PRESENT_REQUEST_OUT_OF_RANGE;
         return 0;
     }
+    int start = (int) start_req;
+    int number = (int) number_req;
 
     const char *element_set_name = "F"; // default to use
     if (esn)
