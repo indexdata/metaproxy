@@ -99,6 +99,12 @@ namespace metaproxy_1 {
             BackendPtr init_backend(std::list<std::string> database,
                                     Package &package,
                                     int &error_code, std::string &addinfo);
+            BackendPtr new_backend(std::list<std::string> databases,
+                                   Package &package,
+                                   int &error_code, std::string &addinfo);
+            void use_backend(BackendPtr b);
+            void drop_sets(BackendPtr b);
+            void close_backend(Package &package, BackendPtr b);
             Rep *m_p;
         };
         class VirtualDB::Rep {
@@ -115,6 +121,7 @@ namespace metaproxy_1 {
             boost::condition m_cond_session_ready;
             std::map<mp::Session, FrontendPtr> m_clients;
             bool pass_vhosts;
+            size_t m_max_backends;
         };
     }
 }
@@ -259,6 +266,58 @@ yf::VirtualDB::BackendPtr yf::VirtualDB::Frontend::init_backend(
     return null;
 }
 
+// m_backend_list is kept with the least recently used backend first.
+void yf::VirtualDB::Frontend::use_backend(BackendPtr b)
+{
+    m_backend_list.remove(b);
+    m_backend_list.push_back(b);
+}
+
+// Forgets the result sets that b holds.
+void yf::VirtualDB::Frontend::drop_sets(BackendPtr b)
+{
+    Sets_it it = m_sets.begin();
+    while (it != m_sets.end())
+    {
+        if (it->second.m_backend == b)
+            m_sets.erase(it++);
+        else
+            it++;
+    }
+}
+
+void yf::VirtualDB::Frontend::close_backend(mp::Package &package,
+                                            BackendPtr b)
+{
+    drop_sets(b);
+    m_backend_list.remove(b);
+    b->m_backend_session.close();
+    Package close_package(b->m_backend_session, package.origin());
+    close_package.copy_filter(package);
+    close_package.move(b->m_route);
+}
+
+// Returns a backend for databases that is not in use for a result
+// set the client may still want, but one for which a new backend
+// would otherwise be created. With max-backends reached, that is the
+// least recently used backend for the same databases. Failing that,
+// the least recently used backend is closed and a new one made, so a
+// client cannot make an unbounded number of backend sessions.
+yf::VirtualDB::BackendPtr yf::VirtualDB::Frontend::new_backend(
+    std::list<std::string> databases, mp::Package &package,
+    int &error_code, std::string &addinfo)
+{
+    if (m_backend_list.size() >= m_p->m_max_backends)
+    {
+        std::list<BackendPtr>::const_iterator it = m_backend_list.begin();
+        for (; it != m_backend_list.end(); it++)
+            if (mp::util::match((*it)->m_frontend_databases, databases))
+                return *it;
+        close_backend(package, m_backend_list.front());
+    }
+    return init_backend(databases, package, error_code, addinfo);
+}
+
 void yf::VirtualDB::Frontend::search(mp::Package &package, Z_APDU *apdu_req)
 {
     yazpp_1::GDU ngdu(apdu_req);
@@ -292,26 +351,30 @@ void yf::VirtualDB::Frontend::search(mp::Package &package, Z_APDU *apdu_req)
         }
         override_set = true;
     }
+    BackendPtr b; // null for now
+    // a set being replaced: use its backend if it has the databases
+    if (override_set &&
+        mp::util::match(sets_it->second.m_backend->m_frontend_databases,
+                        databases))
+        b = sets_it->second.m_backend;
     // pick up any existing database with named result sets ..
     // or one if we are overriding it
-    BackendPtr b; // null for now
     std::list<BackendPtr>::const_iterator map_it;
     map_it = m_backend_list.begin();
-    for (; map_it != m_backend_list.end(); map_it++)
+    for (; !b && map_it != m_backend_list.end(); map_it++)
     {
         BackendPtr tmp = *map_it;
         if (mp::util::match(tmp->m_frontend_databases, databases) &&
             (tmp->m_named_result_sets || override_set))
         {
             b = *map_it;
-            break;
         }
     }
     if (!b)  // no backend yet. Must create a new one
     {
         int error_code;
         std::string addinfo;
-        b = init_backend(databases, package, error_code, addinfo);
+        b = new_backend(databases, package, error_code, addinfo);
         if (!b)
         {
             // did not get a backend (unavailable somehow?)
@@ -323,7 +386,12 @@ void yf::VirtualDB::Frontend::search(mp::Package &package, Z_APDU *apdu_req)
             return;
         }
     }
+    use_backend(b);
     m_sets.erase(req->resultSetName);
+    // Without named result sets the backend has one result set, which
+    // this search replaces: other sets that refer to it are gone.
+    if (!b->m_named_result_sets)
+        drop_sets(b);
     // sending search to backend
     Package search_package(b->m_backend_session, package.origin());
 
@@ -492,6 +560,7 @@ bool yf::VirtualDB::Map::match(const std::string db) const
 yf::VirtualDB::VirtualDB() : m_p(new VirtualDB::Rep)
 {
     m_p->pass_vhosts = false;
+    m_p->m_max_backends = 10;
 }
 
 yf::VirtualDB::~VirtualDB() {
@@ -672,7 +741,7 @@ void yf::VirtualDB::Frontend::scan(mp::Package &package, Z_APDU *apdu_req)
     {
         int error_code;
         std::string addinfo;
-        b = init_backend(databases, package, error_code, addinfo);
+        b = new_backend(databases, package, error_code, addinfo);
         if (!b)
         {
             // did not get a backend (unavailable somehow?)
@@ -684,6 +753,7 @@ void yf::VirtualDB::Frontend::scan(mp::Package &package, Z_APDU *apdu_req)
             return;
         }
     }
+    use_backend(b);
     // sending scan to backend
     Package scan_package(b->m_backend_session, package.origin());
 
@@ -851,6 +921,14 @@ void mp::filter::VirtualDB::configure(const xmlNode * ptr, bool test_only,
         if (!strcmp((const char *) ptr->name, "pass-vhosts"))
         {
             m_p->pass_vhosts = mp::xml::get_bool(ptr, false);
+        }
+        else if (!strcmp((const char *) ptr->name, "max-backends"))
+        {
+            int max = mp::xml::get_int(ptr, 0);
+            if (max < 1)
+                throw mp::filter::FilterException(
+                    "Bad value for max-backends in virt_db filter");
+            m_p->m_max_backends = max;
         }
         else if (!strcmp((const char *) ptr->name, "virtual"))
         {
