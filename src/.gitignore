@@ -31,6 +31,7 @@ test_filter_sort
 test_filter_sru_to_z3950
 test_filter_virt_db
 test_filter_z3950_client
+test_filter_zoom
 test_html_parser
 test_package1
 test_pipe

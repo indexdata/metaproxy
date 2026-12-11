@@ -28,6 +28,7 @@ TEST_PROGRAMS = \
     $(BINDIR)\test_filter_sru_to_z3950.exe \
     $(BINDIR)\test_filter_virt_db.exe \
     $(BINDIR)\test_filter_z3950_client.exe \
+    $(BINDIR)\test_filter_zoom.exe \
     $(BINDIR)\test_html_parser.exe \
     $(BINDIR)\test_package1.exe \
     $(BINDIR)\test_pipe.exe \

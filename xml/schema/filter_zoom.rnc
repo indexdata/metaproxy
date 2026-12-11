@@ -11,6 +11,7 @@ filter_zoom =
   attribute name { xsd:NCName }?,
   element mp:torus {
     attribute allow_ip { xsd:string }?,
+    attribute trust_client_ip { xsd:string }?,
     attribute auth_url { xsd:string }?,
     attribute url { xsd:string }?,
     attribute content_url { xsd:string }?,

@@ -114,6 +114,22 @@
       </para>
      </listitem>
     </varlistentry>
+    <varlistentry>
+     <term>attribute <literal>trust_client_ip</literal></term>
+     <listitem>
+      <para>
+       Blank separated list of IP address patterns (glob, as for
+       <literal>allow_ip</literal>) of proxies that may tell the IP of
+       the client: Z39.50 Init requests from them may carry it as
+       client IP information (as set by <literal>sru_z3950</literal>
+       from X-Forwarded-For, or by <literal>z3950_client</literal>),
+       of which the last address is used for IP authentication. From
+       other peers, this information is ignored, since a client could
+       set it to anything, and the IP of the peer is used. By default
+       no peer is trusted.
+      </para>
+     </listitem>
+    </varlistentry>
     <varlistentry id="auth_hostname">
      <term>attribute <literal>auth_hostname</literal></term>
      <listitem>
