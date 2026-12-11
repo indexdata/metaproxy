@@ -26,9 +26,15 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <errno.h>
+#include <sys/types.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <yaz/poll.h>
 #include <sstream>
+#include <vector>
+
+extern char **environ;
 
 #include "config.hpp"
 
@@ -50,7 +56,9 @@ namespace metaproxy_1 {
             std::map<pid_t,pid_t> children;
             boost::mutex m_mutex;
             std::string documentroot;
-            void child(Z_HTTP_Request *, const CGI::Exec *);
+            void prepare(Z_HTTP_Request *hreq, const CGI::Exec *exec,
+                         std::string &dir, std::string &file,
+                         std::vector<std::string> &env) const;
         public:
             ~Rep();
         };
@@ -75,11 +83,16 @@ yf::CGI::~CGI()
 {
 }
 
-void yf::CGI::Rep::child(Z_HTTP_Request *hreq, const CGI::Exec *it)
+// Makes what the CGI program needs: the directory, relative to the
+// document root, and file to run, and its environment. This is done
+// before fork: the child of a threaded process may only make
+// async-signal-safe calls, so it cannot allocate memory.
+void yf::CGI::Rep::prepare(Z_HTTP_Request *hreq, const CGI::Exec *it,
+                           std::string &dir, std::string &file,
+                           std::vector<std::string> &env) const
 {
     const char *path_cstr = hreq->path;
     std::string path(path_cstr);
-    const char *program_cstr = it->program.c_str();
     std::string script_name(path, 0, it->path.length());
     std::string rest(path, it->path.length());
     std::string query_string;
@@ -92,74 +105,128 @@ void yf::CGI::Rep::child(Z_HTTP_Request *hreq, const CGI::Exec *it)
         query_string.assign(rest, qpos + 1, std::string::npos);
         path_info.assign(rest, 0, qpos);
     }
-    setenv("REQUEST_METHOD", hreq->method, 1);
-    setenv("REQUEST_URI", path_cstr, 1);
-    setenv("SCRIPT_NAME", script_name.c_str(), 1);
-    setenv("PATH_INFO", path_info.c_str(), 1);
-    setenv("QUERY_STRING", query_string.c_str(), 1);
+    // the environment of metaproxy, with these set
+    std::map<std::string,std::string> vars;
+    char **ep;
+    for (ep = environ; *ep; ep++)
+    {
+        const char *eq = strchr(*ep, '=');
+        if (eq)
+            vars[std::string(*ep, eq - *ep)] = eq + 1;
+    }
+    vars["REQUEST_METHOD"] = hreq->method;
+    vars["REQUEST_URI"] = path_cstr;
+    vars["SCRIPT_NAME"] = script_name;
+    vars["PATH_INFO"] = path_info;
+    vars["QUERY_STRING"] = query_string;
     const char *v;
     v = z_HTTP_header_lookup(hreq->headers, "Cookie");
     if (v)
-        setenv("HTTP_COOKIE", v, 1);
+        vars["HTTP_COOKIE"] = v;
     v = z_HTTP_header_lookup(hreq->headers, "User-Agent");
     if (v)
-        setenv("HTTP_USER_AGENT", v, 1);
+        vars["HTTP_USER_AGENT"] = v;
     v = z_HTTP_header_lookup(hreq->headers, "Accept");
     if (v)
-        setenv("HTTP_ACCEPT", v, 1);
+        vars["HTTP_ACCEPT"] = v;
     v = z_HTTP_header_lookup(hreq->headers, "Accept-Encoding");
     if (v)
-        setenv("HTTP_ACCEPT_ENCODING", v, 1);
-    setenv("DOCUMENT_ROOT", documentroot.c_str(), 1);
-    setenv("GATEWAY_INTERFACE", "CGI/1.1", 1);
+        vars["HTTP_ACCEPT_ENCODING"] = v;
+    vars["DOCUMENT_ROOT"] = documentroot;
+    vars["GATEWAY_INTERFACE"] = "CGI/1.1";
 
     v = z_HTTP_header_lookup(hreq->headers, "Content-Type");
     if (v)
     {
         char tmp[40];
         snprintf(tmp, sizeof tmp, "%d", hreq->content_len);
-        setenv("CONTENT_LENGTH", tmp, 1);
-        setenv("CONTENT_TYPE", v, 1);
+        vars["CONTENT_LENGTH"] = tmp;
+        vars["CONTENT_TYPE"] = v;
     }
     // apply user-defined environment
     std::map<std::string,std::string>::const_iterator it_e;
-    for (it_e = env_map.begin();
-         it_e != env_map.end(); it_e++)
-        setenv(it_e->first.c_str(), it_e->second.c_str(), 1);
-    // change directory to configuration root
-    // then to CGI program directory (could be relative)
-    int r = chdir(documentroot.c_str());
-    if (r == -1)
-    {
-        yaz_log(YLOG_LOG, "CGI chdir(%s) failed: %s",
-                documentroot.c_str(), strerror(errno));
-        exit(1);
-    }
-    char *program = xstrdup(program_cstr);
-    char *cp = strrchr(program, '/');
-    if (cp)
-    {
-        *cp++ = '\0';
-        r = chdir(program);
-        if (r == -1)
-        {
-            yaz_log(YLOG_FATAL, "CGI chdir(%s) failed: %s",
-                    program, strerror(errno));
-            exit(1);
-        }
-    }
+    for (it_e = env_map.begin(); it_e != env_map.end(); it_e++)
+        vars[it_e->first] = it_e->second;
+    for (it_e = vars.begin(); it_e != vars.end(); it_e++)
+        env.push_back(it_e->first + "=" + it_e->second);
+
+    // The program runs in its directory, which may be relative to the
+    // document root.
+    size_t slash = it->program.rfind('/');
+    if (slash == std::string::npos)
+        file = it->program;
     else
-        cp = program;
-    r = execl(cp, cp, (char *) 0);
-    if (r == -1)
     {
-        yaz_log(YLOG_FATAL, "CGI execl(%s) failed: %s",
-                program, strerror(errno));
-        exit(1);
+        dir.assign(it->program, 0, slash);
+        file.assign(it->program, slash + 1, std::string::npos);
     }
-    exit(0);
 }
 
+// In the child: runs the CGI program with in as standard input and out
+// as standard output, and no other descriptors open but standard error.
+// Only async-signal-safe calls.
+static void exec_child(int in, int out, long max_fd, const char *root,
+                       const char *dir, const char *file,
+                       char *const argv[], char *const envp[])
+{
+    // out of the way of 0 and 1, which they might be
+    in = fcntl(in, F_DUPFD, 3);
+    out = fcntl(out, F_DUPFD, 3);
+    if (in == -1 || out == -1 || dup2(in, 0) == -1 || dup2(out, 1) == -1)
+        _exit(127);
+#if HAVE_CLOSEFROM
+    (void) max_fd;
+    closefrom(3);
+#else
+    for (int fd = 3; fd < max_fd; fd++)
+        close(fd);
+#endif
+    if (chdir(root) == -1)
+        _exit(127);
+    if (*dir && chdir(dir) == -1)
+        _exit(127);
+    execve(file, argv, envp);
+    _exit(127);
+}
+
+// Waits for the CGI child to exit. Unless kill_now is set, it gets a
+// second for that; then it is sent SIGTERM, and a second later
+// SIGKILL, so a program that does not exit cannot hold the thread.
+static void reap_child(pid_t pid, bool kill_now)
+{
+    int sig = kill_now ? SIGTERM : 0;
+    for (;;)
+    {
+        if (sig)
+            kill(pid, sig);
+        if (sig == SIGKILL)
+            break;
+        for (int i = 0; i < 100; i++)
+        {
+            int status;
+            pid_t r = waitpid(pid, &status, WNOHANG);
+            if (r == pid || (r == -1 && errno != EINTR))
+                return;
+            usleep(10000);
+        }
+        sig = sig ? SIGKILL : SIGTERM;
+    }
+    int status;
+    while (waitpid(pid, &status, 0) == -1 && errno == EINTR)
+        ;
+}
+
+// Writes to the socket of the CGI program's standard input. If the
+// program has exited, this fails with EPIPE instead of raising
+// SIGPIPE.
+static ssize_t send_nosignal(int fd, const char *buf, size_t len)
+{
+#ifdef MSG_NOSIGNAL
+    return send(fd, buf, len, MSG_NOSIGNAL);
+#else
+    return send(fd, buf, len, 0);  // SO_NOSIGPIPE is set
+#endif
+}
 
 void yf::CGI::process(mp::Package &package) const
 {
@@ -179,143 +246,159 @@ void yf::CGI::process(mp::Package &package) const
     {
         if (strncmp(it->path.c_str(), path_cstr, it->path.length()) == 0)
         {
-            int fds_response[2];
-            int r = pipe(fds_response);
-            if (r == -1)
-            {
-                zgdu_res = odr.create_HTTP_Response(
-                    package.session(), hreq, 400);
-                package.response() = zgdu_res;
-                continue;
-            }
+            std::string dir, file;
+            std::vector<std::string> env;
+            m_p->prepare(hreq, &(*it), dir, file, env);
+            std::vector<char *> envp;
+            for (size_t i = 0; i < env.size(); i++)
+                envp.push_back(const_cast<char *>(env[i].c_str()));
+            envp.push_back(0);
+            char *argv[2];
+            argv[0] = const_cast<char *>(file.c_str());
+            argv[1] = 0;
+            long max_fd = sysconf(_SC_OPEN_MAX);
+            if (max_fd < 0)
+                max_fd = 1024;
+
+            // The request goes through a socket, so that writing to a
+            // program that has exited does not raise SIGPIPE.
             int fds_request[2];
-            r = pipe(fds_request);
-            if (r == -1)
+            if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds_request) == -1)
             {
-                zgdu_res = odr.create_HTTP_Response(
-                    package.session(), hreq, 400);
-                package.response() = zgdu_res;
-                close(fds_response[0]);
-                close(fds_response[1]);
-                continue;
+                package.response() = odr.create_HTTP_Response(
+                    package.session(), hreq, 500);
+                return;
             }
-
-            int status;
+#if !defined(MSG_NOSIGNAL) && defined(SO_NOSIGPIPE)
+            int on = 1;
+            setsockopt(fds_request[1], SOL_SOCKET, SO_NOSIGPIPE,
+                       &on, sizeof on);
+#endif
+            int fds_response[2];
+            if (pipe(fds_response) == -1)
+            {
+                close(fds_request[0]);
+                close(fds_request[1]);
+                package.response() = odr.create_HTTP_Response(
+                    package.session(), hreq, 500);
+                return;
+            }
             pid_t pid = ::fork();
-            switch (pid)
+            if (pid == 0)
+                exec_child(fds_request[0], fds_response[1], max_fd,
+                           m_p->documentroot.c_str(), dir.c_str(),
+                           file.c_str(), argv, &envp[0]);
+            close(fds_request[0]);
+            close(fds_response[1]);
+            if (pid == -1)
             {
-            case 0: /* child */
-                /* POSTed content */
-                close(0);
-                r = dup(fds_request[0]);
-                if (r == -1)
-                {
-                    zgdu_res = odr.create_HTTP_Response(
-                        package.session(), hreq, 500);
-                    package.response() = zgdu_res;
-                    exit(1);
-                }
-                close(fds_request[1]);
-                /* response */
-                close(1);
-                close(fds_response[0]);
-                r = dup(fds_response[1]);
-                if (r == -1)
-                {
-                    zgdu_res = odr.create_HTTP_Response(
-                        package.session(), hreq, 500);
-                    package.response() = zgdu_res;
-                    exit(1);
-                }
-                m_p->child(hreq, &(*it));
-                break;
-            case -1: /* error */
-                close(fds_request[0]);
                 close(fds_request[1]);
                 close(fds_response[0]);
-                close(fds_response[1]);
-                zgdu_res = odr.create_HTTP_Response(
-                    package.session(), hreq, 400);
-                package.response() = zgdu_res;
-                break;
-            default: /* parent */
-                close(fds_response[1]);
-                close(fds_request[0]);
-                if (pid)
-                {
-                    boost::mutex::scoped_lock lock(m_p->m_mutex);
-                    m_p->children[pid] = pid;
-                }
-                WRBUF w = wrbuf_alloc();
-                wrbuf_puts(w, "HTTP/1.1 200 OK\r\n");
-                fcntl(fds_response[0], F_SETFL, O_NONBLOCK);
-                fcntl(fds_request[1], F_SETFL, O_NONBLOCK);
-                int no_write = 0;
-                while (1)
-                {
-                    int num = 1;
-                    struct yaz_poll_fd fds[2];
-                    fds[0].fd = fds_response[0];
-                    fds[0].input_mask = yaz_poll_read;
-                    if (no_write < hreq->content_len)
-                    {
-                        fds[1].fd = fds_request[1];
-                        fds[1].input_mask = yaz_poll_write;
-                        num = 2;
-                    }
-                    int r = yaz_poll(fds, num, 60, 0);
-                    if (r <= 0)
-                        break;
-                    if (fds[0].output_mask & (yaz_poll_read|yaz_poll_except))
-                    {
-                        char buf[512];
-                        ssize_t rd = read(fds_response[0], buf, sizeof buf);
-                        if (rd <= 0)
-                            break;
-                        wrbuf_write(w, buf, rd);
-                    }
-                    if (num == 2 && fds[1].output_mask & yaz_poll_write)
-                    {
-                        ssize_t wd = write(fds_request[1],
-                                           hreq->content_buf + no_write,
-                                           hreq->content_len - no_write);
-                        if (wd <= 0)
-                            break;
-                        no_write += wd;
-                    }
-                }
-                close(fds_request[1]);
-                close(fds_response[0]);
-                waitpid(pid, &status, 0);
-
-                if (pid)
-                {
-                    boost::mutex::scoped_lock lock(m_p->m_mutex);
-                    m_p->children.erase(pid);
-                }
-                ODR dec = odr_createmem(ODR_DECODE);
-                odr_setbuf(dec, wrbuf_buf(w), wrbuf_len(w), 0);
-                r = z_GDU(dec, &zgdu_res, 0, 0);
-                if (r && zgdu_res)
-                {
-                    package.response() = zgdu_res;
-                }
-                else
-                {
-                    zgdu_res = odr.create_HTTP_Response(
-                        package.session(), zgdu_req->u.HTTP_Request, 400);
-                    Z_HTTP_Response *hres = zgdu_res->u.HTTP_Response;
-                    z_HTTP_header_add(odr, &hres->headers,
-                                      "Content-Type", "text/plain");
-                    hres->content_buf =
-                        odr_strdup(odr, "Invalid script from script");
-                    hres->content_len = strlen(hres->content_buf);
-                }
-                package.response() = zgdu_res;
-                odr_destroy(dec);
-                wrbuf_destroy(w);
-                break;
+                package.response() = odr.create_HTTP_Response(
+                    package.session(), hreq, 500);
+                return;
             }
+            {
+                boost::mutex::scoped_lock lock(m_p->m_mutex);
+                m_p->children[pid] = pid;
+            }
+            mp::wrbuf w;
+            wrbuf_puts(w, "HTTP/1.1 200 OK\r\n");
+            fcntl(fds_response[0], F_SETFL, O_NONBLOCK);
+            fcntl(fds_request[1], F_SETFL, O_NONBLOCK);
+            int no_write = 0;
+            bool timed_out = false;
+            if (hreq->content_len <= 0)
+                shutdown(fds_request[1], SHUT_WR);  // no input
+            while (1)
+            {
+                int num = 1;
+                struct yaz_poll_fd fds[2];
+                fds[0].fd = fds_response[0];
+                fds[0].input_mask = yaz_poll_read;
+                if (no_write < hreq->content_len)
+                {
+                    fds[1].fd = fds_request[1];
+                    fds[1].input_mask = yaz_poll_write;
+                    num = 2;
+                }
+                int r = yaz_poll(fds, num, 60, 0);
+                if (r == 0)
+                {
+                    timed_out = true;
+                    break;
+                }
+                if (r < 0)
+                {
+                    if (errno == EINTR)
+                        continue;
+                    break;
+                }
+                if (fds[0].output_mask & (yaz_poll_read|yaz_poll_except))
+                {
+                    char buf[512];
+                    ssize_t rd = read(fds_response[0], buf, sizeof buf);
+                    if (rd == 0)
+                        break;
+                    if (rd < 0)
+                    {
+                        if (errno == EAGAIN || errno == EINTR)
+                            continue;
+                        break;
+                    }
+                    wrbuf_write(w, buf, rd);
+                }
+                if (num == 2 &&
+                    fds[1].output_mask & (yaz_poll_write|yaz_poll_except))
+                {
+                    ssize_t wd = send_nosignal(
+                        fds_request[1], hreq->content_buf + no_write,
+                        hreq->content_len - no_write);
+                    if (wd > 0)
+                        no_write += wd;
+                    else if (wd < 0 && errno != EAGAIN && errno != EINTR)
+                    {
+                        // The program does not read the rest; its
+                        // output may still come.
+                        no_write = hreq->content_len;
+                    }
+                    if (no_write >= hreq->content_len)
+                        shutdown(fds_request[1], SHUT_WR);
+                }
+            }
+            close(fds_request[1]);
+            close(fds_response[0]);
+            reap_child(pid, timed_out);
+            {
+                boost::mutex::scoped_lock lock(m_p->m_mutex);
+                m_p->children.erase(pid);
+            }
+            if (timed_out)
+            {
+                package.response() = odr.create_HTTP_Response(
+                    package.session(), hreq, 504);
+                return;
+            }
+            ODR dec = odr_createmem(ODR_DECODE);
+            odr_setbuf(dec, const_cast<char *>(w.buf()), w.len(), 0);
+            int r = z_GDU(dec, &zgdu_res, 0, 0);
+            if (r && zgdu_res)
+            {
+                package.response() = zgdu_res;
+            }
+            else
+            {
+                zgdu_res = odr.create_HTTP_Response(
+                    package.session(), zgdu_req->u.HTTP_Request, 400);
+                Z_HTTP_Response *hres = zgdu_res->u.HTTP_Response;
+                z_HTTP_header_add(odr, &hres->headers,
+                                  "Content-Type", "text/plain");
+                hres->content_buf =
+                    odr_strdup(odr, "Invalid script from script");
+                hres->content_len = strlen(hres->content_buf);
+                package.response() = zgdu_res;
+            }
+            odr_destroy(dec);
             return;
         }
     }

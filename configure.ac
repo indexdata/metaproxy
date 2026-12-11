@@ -35,7 +35,7 @@ fi
 AC_CHECK_LIB([dl],[dlopen])
 AC_CHECK_LIB([m],[main])
 
-AC_CHECK_FUNCS([localtime_r getrlimit])
+AC_CHECK_FUNCS([localtime_r getrlimit closefrom])
 
 USEMARCON_INIT
 
