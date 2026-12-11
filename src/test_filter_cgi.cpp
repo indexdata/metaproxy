@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <signal.h>
 #include <sys/stat.h>
 
 #include "filter_cgi.hpp"
@@ -67,12 +68,15 @@ struct Scripts {
                      " else r=closed; fi\n"
                      "printf 'Content-Type: text/plain\\r\\n"
                      "Content-Length: %d\\r\\n\\r\\n%s' ${#r} \"$r\"\n");
-        // answers, then goes on without its output
+        // answers, then goes on without its output, with a process of
+        // its own, whose pid it saves
         write_script("linger.sh",
                      "printf 'Content-Type: text/plain\\r\\n"
                      "Content-Length: 2\\r\\n\\r\\nok'\n"
                      "exec >&-\n"
-                     "exec sleep 30\n");
+                     "sleep 30 &\n"
+                     "echo $! > linger.pid\n"
+                     "wait\n");
         // closes its input, then answers
         write_script("noinput.sh",
                      "exec <&-\n"
@@ -84,6 +88,7 @@ struct Scripts {
         remove(DIR "/hello.sh");
         remove(DIR "/fds.sh");
         remove(DIR "/linger.sh");
+        remove(DIR "/linger.pid");
         remove(DIR "/noinput.sh");
         rmdir(DIR);
     }
@@ -157,12 +162,24 @@ BOOST_AUTO_TEST_CASE( test_filter_cgi_no_inherited_fds )
 }
 
 // A program that has answered but does not exit must not hold the
-// request until it does.
+// request until it does, and the processes it started must be ended
+// with it.
 BOOST_AUTO_TEST_CASE( test_filter_cgi_lingering_child )
 {
     time_t start = time(0);
     BOOST_CHECK_EQUAL(cgi("/linger"), "ok");
     BOOST_CHECK(time(0) - start < 10);
+
+    FILE *f = fopen(DIR "/linger.pid", "r");
+    BOOST_REQUIRE(f);
+    int pid = 0;
+    BOOST_REQUIRE(fscanf(f, "%d", &pid) == 1);
+    fclose(f);
+    // gone, once init has reaped it
+    int i;
+    for (i = 0; i < 50 && kill(pid, 0) == 0; i++)
+        usleep(100000);
+    BOOST_CHECK_MESSAGE(i < 50, "sleep " << pid << " still runs");
 }
 
 // A program may answer without reading what was posted. Writing the

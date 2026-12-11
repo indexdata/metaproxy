@@ -31,7 +31,8 @@
    read until it closes standard output; the program then has one
    second to exit before it is terminated. If the program writes
    nothing for 60 seconds, it is terminated and the client gets
-   status 504.
+   status 504. The program runs in a process group of its own, and
+   processes that it started are terminated with it.
   </para>
 
  </refsect1>
