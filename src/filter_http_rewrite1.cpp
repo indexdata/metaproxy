@@ -104,10 +104,12 @@ void yf::HttpRewrite1::process(mp::Package &package) const
         assert(hreq); // not changing request (such as POST content)
         package.move();
 
+        // There may be no response, or one that is not HTTP, such as
+        // a Z39.50 close.
         Z_GDU *gdu_res = package.response().get();
-        Z_HTTP_Response *hres = gdu_res->u.HTTP_Response;
-        if (hres)
+        if (gdu_res && gdu_res->which == Z_GDU_HTTP_Response)
         {
+            Z_HTTP_Response *hres = gdu_res->u.HTTP_Response;
             mp::odr o;
             m_p->rewrite_response(o, hres);
             package.response() = gdu_res;
