@@ -43,6 +43,8 @@ namespace metaproxy_1 {
         class HttpRewrite::Replace {
         public:
             bool start_anchor;
+            // \G or \K: a match depends on where the search starts
+            bool search_relative;
             boost::regex re;
             std::string recipe;
             std::map<int, std::string> group_index;
@@ -593,7 +595,8 @@ bool yf::HttpRewrite::Rule::test_patterns(
     // rewrite quadratic in the length of the text. Searches after the
     // beginning see the text before them (match_prev_avail), so a kept
     // match, or a search that found none, is what a new search from
-    // start would give.
+    // start would give, except for a pattern with \G or \K, whose
+    // match depends on where the search starts: it is searched again.
     size_t no = replace_list.size();
     std::vector<boost::smatch> next(no);
     std::vector<bool> searched(no, false);
@@ -608,7 +611,8 @@ bool yf::HttpRewrite::Rule::test_patterns(
             {
                 if (it->start_anchor && !first)
                     continue;
-                if (!searched[i] || (found[i] && next[i][0].first < start))
+                if (!searched[i] || it->search_relative ||
+                    (found[i] && next[i][0].first < start))
                 {
                     boost::match_flag_type flags = boost::match_default;
                     if (start != txt.begin())
@@ -695,6 +699,14 @@ void yf::HttpRewrite::Replace::parse_groups(std::string pattern)
     const std::string &str = pattern;
     std::string res;
     start_anchor = str[0] == '^';
+    search_relative = false;
+    for (size_t i = 0; i + 1 < str.size(); ++i)
+        if (str[i] == '\\')
+        {
+            if (str[i + 1] == 'G' || str[i + 1] == 'K')
+                search_relative = true;
+            i++;
+        }
     yaz_log(YLOG_LOG, "Parsing groups from '%s'", str.c_str());
     for (size_t i = 0; i < str.size(); ++i)
     {

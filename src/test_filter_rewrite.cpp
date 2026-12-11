@@ -566,6 +566,24 @@ BOOST_AUTO_TEST_CASE( test_filter_rewrite_long_text )
     yaz_log_init_level(YLOG_DEFAULT_LEVEL);
 }
 
+// A pattern with \G or \K matches depending on where the search
+// starts, so its match cannot be kept from an earlier search.
+BOOST_AUTO_TEST_CASE( test_filter_rewrite_search_relative )
+{
+    HtmlBackend b1;
+    b1.page = "<p>ab</p>";
+    BOOST_CHECK_EQUAL(
+        rewrite_p("<rule name=\"r\"><rewrite from='a' to='A'/>"
+                  "<rewrite from='\\Gb' to='B'/></rule>", b1),
+        "<p>AB</p>");
+    HtmlBackend b2;
+    b2.page = "<p>abc</p>";
+    BOOST_CHECK_EQUAL(
+        rewrite_p("<rule name=\"r\"><rewrite from='ab' to='X'/>"
+                  "<rewrite from='ab\\Kc' to='Y'/></rule>", b2),
+        "<p>Xc</p>");
+}
+
 // A pattern that matches the empty string must not loop for good.
 BOOST_AUTO_TEST_CASE( test_filter_rewrite_empty_match )
 {
