@@ -595,6 +595,18 @@ void yf::Multi::Frontend::record_diagnostics(Z_Records *records,
         {
             Z_DiagRecs * dr =records->u.multipleNonSurDiagnostics;
 
+            if (dr->num_diagRecs < 1)
+            {
+                // An empty list is valid on the wire. Record it as an
+                // unspecified error so that z_diag is never empty.
+                Z_DiagRecs *one = (Z_DiagRecs *) odr_malloc(odr, sizeof(*one));
+                one->num_diagRecs = 1;
+                one->diagRecs = (Z_DiagRec **)
+                    odr_malloc(odr, sizeof(*one->diagRecs));
+                one->diagRecs[0] = zget_DiagRec(
+                    odr, YAZ_BIB1_UNSPECIFIED_ERROR, "empty diagnostic list");
+                dr = one;
+            }
             if (!z_diag)
             {
                 z_diag = (Z_DiagRecs *) odr_malloc(odr, sizeof(*z_diag));
@@ -617,6 +629,27 @@ void yf::Multi::Frontend::record_diagnostics(Z_Records *records,
     }
     else
         no_successful++;  // no records and no diagnostics
+}
+
+// The records of a response that carries the diagnostics collected by
+// record_diagnostics: one in default format as nonSurrogateDiagnostic,
+// any other number or format as multipleNonSurDiagnostics.
+static Z_Records *diag_records(ODR odr, Z_DiagRecs *z_diag)
+{
+    Z_Records *records = (Z_Records *) odr_malloc(odr, sizeof(*records));
+    if (z_diag->num_diagRecs == 1 &&
+        z_diag->diagRecs[0]->which == Z_DiagRec_defaultFormat)
+    {
+        records->which = Z_Records_NSD;
+        records->u.nonSurrogateDiagnostic =
+            z_diag->diagRecs[0]->u.defaultFormat;
+    }
+    else
+    {
+        records->which = Z_Records_multipleNSD;
+        records->u.multipleNonSurDiagnostics = z_diag;
+    }
+    return records;
 }
 
 void yf::Multi::Frontend::search(mp::Package &package, Z_APDU *apdu_req)
@@ -699,19 +732,7 @@ void yf::Multi::Frontend::search(mp::Package &package, Z_APDU *apdu_req)
     }
     if (z_diag && (no_successful == 0 || !m_p->m_hide_errors))
     {
-        f_resp->records = (Z_Records *)
-            odr_malloc(odr, sizeof(*f_resp->records));
-        if (z_diag->num_diagRecs > 1)
-        {
-            f_resp->records->which = Z_Records_multipleNSD;
-            f_resp->records->u.multipleNonSurDiagnostics = z_diag;
-        }
-        else
-        {
-            f_resp->records->which = Z_Records_NSD;
-            f_resp->records->u.nonSurrogateDiagnostic =
-                z_diag->diagRecs[0]->u.defaultFormat;
-        }
+        f_resp->records = diag_records(odr, z_diag);
     }
     // assume OK
     m_sets[resultSet.m_setname] = resultSet;
@@ -878,19 +899,7 @@ void yf::Multi::Frontend::present(mp::Package &package, Z_APDU *apdu_req)
     }
     if (z_diag && (no_successful == 0 || !m_p->m_hide_errors))
     {
-        f_resp->records = (Z_Records *)
-            odr_malloc(odr, sizeof(*f_resp->records));
-        if (z_diag->num_diagRecs > 1)
-        {
-            f_resp->records->which = Z_Records_multipleNSD;
-            f_resp->records->u.multipleNonSurDiagnostics = z_diag;
-        }
-        else
-        {
-            f_resp->records->which = Z_Records_NSD;
-            f_resp->records->u.nonSurrogateDiagnostic =
-                z_diag->diagRecs[0]->u.defaultFormat;
-        }
+        f_resp->records = diag_records(odr, z_diag);
     }
     else if (number < 0 || (size_t) number > jobs.size())
     {
@@ -918,7 +927,12 @@ void yf::Multi::Frontend::present(mp::Package &package, Z_APDU *apdu_req)
         {
             PackagePtr p = jit->m_backend->m_package;
 
+            // With hideerrors, a backend that failed is still in jobs:
+            // its response may be missing or not a present response.
             Z_GDU *gdu = p->response().get();
+            if (!gdu || gdu->which != Z_GDU_Z3950 ||
+                gdu->u.z3950->which != Z_APDU_presentResponse)
+                continue;
             Z_APDU *b_apdu = gdu->u.z3950;
             int inside_pos = jit->m_pos - jit->m_start;
             Z_Records *records = b_apdu->u.presentResponse->records;
