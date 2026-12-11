@@ -73,6 +73,7 @@ namespace metaproxy_1 {
             boost::condition m_cond_session_ready;
             std::map<mp::Session, FrontendPtr> m_clients;
             int conf_max_recs;
+            bool allow_x_target;
         private:
             void sru(metaproxy_1::Package &package, Z_GDU *zgdu_req);
             int z3950_build_query(
@@ -145,6 +146,7 @@ void yf::SRUtoZ3950::process(mp::Package &package) const
 yf::SRUtoZ3950::Impl::Impl()
 {
     conf_max_recs = 0;
+    allow_x_target = false;
 }
 
 void yf::SRUtoZ3950::Impl::configure(const xmlNode *confignode)
@@ -182,6 +184,10 @@ void yf::SRUtoZ3950::Impl::configure(const xmlNode *confignode)
         else if (!strcmp((const char *) dbnode->name, "stylesheet"))
         {
             default_stylesheet = mp::xml::get_text(dbnode);
+        }
+        else if (!strcmp((const char *) dbnode->name, "allow-x-target"))
+        {
+            allow_x_target = mp::xml::get_bool(dbnode, false);
         }
         else if (!strcmp((const char *) dbnode->name, "limit"))
         {
@@ -265,6 +271,7 @@ void yf::SRUtoZ3950::Impl::sru(mp::Package &package, Z_GDU *zgdu_req)
     }
 
     bool enable_package_log = false;
+    bool x_target_denied = false;
     std::string zurl;
     std::string dbargs;
     Z_SRW_extra_arg *arg;
@@ -272,11 +279,18 @@ void yf::SRUtoZ3950::Impl::sru(mp::Package &package, Z_GDU *zgdu_req)
     for ( arg = sru_pdu_req->extra_args; arg; arg = arg->next)
         if (!strcmp(arg->name, "x-target"))
         {
-            zurl = std::string(arg->value);
+            // lets the client make metaproxy connect anywhere
+            if (allow_x_target)
+                zurl = std::string(arg->value);
+            else
+                x_target_denied = true;
         }
         else if (!strcmp(arg->name, "x-max-sockets"))
         {
-            package.origin().set_max_sockets(atoi(arg->value));
+            // z3950_client takes it only to lower its own limit
+            int max_sockets = arg->value ? atoi(arg->value) : 0;
+            if (max_sockets > 0)
+                package.origin().set_max_sockets(max_sockets);
         }
         else if (!strcmp(arg->name, "x-session-id"))
         {
@@ -328,6 +342,14 @@ void yf::SRUtoZ3950::Impl::sru(mp::Package &package, Z_GDU *zgdu_req)
         // checking that we have a query
         ok = mp_util::check_sru_query_exists(package, odr_en,
                                              sru_pdu_res, sr_req);
+        if (ok && x_target_denied)
+        {
+            yaz_add_srw_diagnostic(odr_en,
+                                   &sru_pdu_res->u.response->diagnostics,
+                                   &sru_pdu_res->u.response->num_diagnostics,
+                                   YAZ_SRW_UNSUPP_PARAMETER, "x-target");
+            ok = false;
+        }
 
         if (ok && z3950_init_request(package, odr_en,
                                      zurl, sru_pdu_res, sru_pdu_req))

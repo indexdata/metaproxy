@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <string.h>
 
 #include <yaz/oid_db.h>
+#include <libxml/parser.h>
 
 #define BOOST_TEST_MAIN
 #define BOOST_TEST_DYN_LINK
@@ -215,6 +216,112 @@ BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present_not_octet )
     std::string body = sru_search(PresentBackend::NotOctet, 2);
     BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), 2);
     BOOST_CHECK_EQUAL(count(body, "info:srw/diagnostic/1/67"), 2);
+}
+
+// Backend that records the target asked for in the init, and the
+// socket limit of the origin; a search finds nothing.
+class TargetBackend : public mp::filter::Base {
+public:
+    mutable int inits;
+    mutable std::string target;
+    mutable int max_sockets;
+    TargetBackend() : inits(0), max_sockets(-1) {}
+    void process(mp::Package &package) const
+    {
+        Z_GDU *gdu = package.request().get();
+        if (!gdu || gdu->which != Z_GDU_Z3950)
+            return;
+        mp::odr odr;
+        Z_APDU *apdu = gdu->u.z3950;
+        if (apdu->which == Z_APDU_initRequest)
+        {
+            inits++;
+            std::list<std::string> vhosts;
+            mp::util::get_vhost_otherinfo(apdu->u.initRequest->otherInfo,
+                                          vhosts);
+            if (vhosts.size())
+                target = vhosts.front();
+            max_sockets = package.origin().get_max_sockets();
+            package.response() = odr.create_initResponse(apdu, 0, 0);
+        }
+        else if (apdu->which == Z_APDU_searchRequest)
+            package.response() = odr.create_searchResponse(apdu, 0, 0);
+    }
+    void configure(const xmlNode *ptr, bool test_only, const char *path) {}
+};
+
+// Sends an SRU searchRetrieve with the given extra parameters to
+// sru_z3950 configured with conf; returns the body of the response.
+static std::string sru_args(const char *conf, const char *args,
+                            TargetBackend &backend)
+{
+    mp::RouterChain router;
+    mp::filter::SRUtoZ3950 sru;
+    xmlDocPtr doc = xmlParseMemory(conf, (int) strlen(conf));
+    BOOST_REQUIRE(doc);
+    sru.configure(xmlDocGetRootElement(doc), false, 0);
+    xmlFreeDoc(doc);
+    router.append(sru);
+    router.append(backend);
+
+    mp::odr odr;
+    std::string uri = std::string("http://localhost/Default?version=1.2"
+                                  "&operation=searchRetrieve&query=x&")
+        + args;
+    mp::Package pack;
+    Z_GDU *req = z_get_HTTP_Request_uri(odr, uri.c_str(), 0, 0);
+    req->u.HTTP_Request->method = odr_strdup(odr, "GET");
+    pack.request() = req;
+    pack.router(router).move();
+
+    Z_GDU *gdu = pack.response().get();
+    BOOST_REQUIRE(gdu && gdu->which == Z_GDU_HTTP_Response);
+    Z_HTTP_Response *hres = gdu->u.HTTP_Response;
+    BOOST_REQUIRE_EQUAL(hres->code, 200);
+    return std::string(hres->content_buf, hres->content_len);
+}
+
+// x-target lets the client make metaproxy connect anywhere, so by
+// default it is refused, and nothing is contacted.
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_x_target_refused )
+{
+    TargetBackend backend;
+    std::string body = sru_args("<filter type=\"sru_z3950\"/>",
+                                "x-target=otherhost:210/db", backend);
+    BOOST_CHECK_MESSAGE(body.find("info:srw/diagnostic/1/8") !=
+                        std::string::npos, body);
+    BOOST_CHECK_MESSAGE(body.find("x-target") != std::string::npos, body);
+    BOOST_CHECK_EQUAL(backend.inits, 0);
+}
+
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_x_target_allowed )
+{
+    TargetBackend backend;
+    std::string body = sru_args("<filter type=\"sru_z3950\">"
+                                "<allow-x-target>true</allow-x-target>"
+                                "</filter>",
+                                "x-target=otherhost:210/db", backend);
+    BOOST_CHECK_MESSAGE(body.find("info:srw/diagnostic") ==
+                        std::string::npos, body);
+    BOOST_CHECK_EQUAL(backend.inits, 1);
+    BOOST_CHECK_EQUAL(backend.target, "otherhost:210");
+}
+
+// x-max-sockets is passed on only as a positive number; z3950_client
+// uses it only to lower its own limit.
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_x_max_sockets )
+{
+    TargetBackend b1;
+    sru_args("<filter type=\"sru_z3950\"/>", "x-max-sockets=3", b1);
+    BOOST_CHECK_EQUAL(b1.max_sockets, 3);
+
+    TargetBackend b2;
+    sru_args("<filter type=\"sru_z3950\"/>", "x-max-sockets=-5", b2);
+    BOOST_CHECK_EQUAL(b2.max_sockets, 0);
+
+    TargetBackend b3;
+    sru_args("<filter type=\"sru_z3950\"/>", "x-max-sockets=0", b3);
+    BOOST_CHECK_EQUAL(b3.max_sockets, 0);
 }
 
 BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_1 )
