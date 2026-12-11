@@ -64,6 +64,18 @@
    given. Note that virtual databases may not be combined if all
    databases do not result in the same routing.
   </para>
+  <para>
+   Each client session gets its own backend sessions: one for each
+   set of databases searched or scanned, and, for targets that do not
+   support named result sets, one for each result set. The
+   <literal>&lt;max-backends&gt;</literal> element limits the number
+   of backend sessions per client session (default 10). At the limit
+   virt_db reuses the least recently used backend session for the
+   same databases, or else closes the least recently used backend
+   session. The result sets of a reused or closed backend session are
+   gone: a present for one gets the diagnostic that the result set
+   does not exist.
+  </para>
  </refsect1>
 
  <refsect1><title>SCHEMA</title>

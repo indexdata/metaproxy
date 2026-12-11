@@ -19,6 +19,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include "config.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <string.h>
 
 #include <metaproxy/util.hpp>
 #include "filter_virt_db.hpp"
@@ -35,6 +36,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <yaz/zgdu.h>
 #include <yaz/pquery.h>
 #include <yaz/otherinfo.h>
+#include <yaz/diagbib1.h>
+#include <yaz/oid_db.h>
+#include <yaz/proto.h>
+#include <map>
 using namespace boost::unit_test;
 
 namespace mp = metaproxy_1;
@@ -251,6 +256,198 @@ BOOST_AUTO_TEST_CASE( test_filter_virt_db_3 )
     }
 }
 
+
+// Backend without named result sets: each session holds one result
+// set, the term last searched for, which a present returns as the
+// record <t>term</t>. Counts inits and closes.
+class FilterOneSetBackend: public mp::filter::Base {
+public:
+    mutable std::map<mp::Session, std::string> terms;
+    mutable int inits;
+    mutable int closes;
+    FilterOneSetBackend() : inits(0), closes(0) {}
+    void process(mp::Package &package) const {
+        if (package.session().is_closed())
+        {
+            closes++;
+            terms.erase(package.session());
+            return;
+        }
+        Z_GDU *gdu = package.request().get();
+        if (!gdu || gdu->which != Z_GDU_Z3950)
+            return;
+        mp::odr odr;
+        Z_APDU *apdu = gdu->u.z3950;
+        if (apdu->which == Z_APDU_initRequest)
+        {
+            inits++;
+            package.response() = odr.create_initResponse(apdu, 0, 0);
+        }
+        else if (apdu->which == Z_APDU_searchRequest)
+        {
+            Z_Query *q = apdu->u.searchRequest->query;
+            Z_Term *term = q->u.type_1->RPNStructure->u.simple->u.
+                attributesPlusTerm->term;
+            terms[package.session()] = std::string(
+                (const char *) term->u.general->buf, term->u.general->len);
+            Z_APDU *res = odr.create_searchResponse(apdu, 0, 0);
+            *res->u.searchResponse->resultCount = 1;
+            package.response() = res;
+        }
+        else if (apdu->which == Z_APDU_presentRequest)
+        {
+            std::string rec = "<t>" + terms[package.session()] + "</t>";
+            Z_APDU *res = odr.create_presentResponse(apdu, 0, 0);
+            Z_PresentResponse *pr = res->u.presentResponse;
+            *pr->numberOfRecordsReturned = 1;
+            Z_NamePlusRecordList *nprl = (Z_NamePlusRecordList *)
+                odr_malloc(odr, sizeof(*nprl));
+            nprl->num_records = 1;
+            nprl->records = (Z_NamePlusRecord **)
+                odr_malloc(odr, sizeof(*nprl->records));
+            nprl->records[0] = (Z_NamePlusRecord *)
+                odr_malloc(odr, sizeof(Z_NamePlusRecord));
+            nprl->records[0]->databaseName = 0;
+            nprl->records[0]->which = Z_NamePlusRecord_databaseRecord;
+            nprl->records[0]->u.databaseRecord = z_ext_record_oid(
+                odr, yaz_oid_recsyn_xml, rec.c_str(), rec.length());
+            pr->records = (Z_Records *) odr_malloc(odr, sizeof(Z_Records));
+            pr->records->which = Z_Records_DBOSD;
+            pr->records->u.databaseOrSurDiagnostics = nprl;
+            package.response() = res;
+        }
+    }
+    void configure(const xmlNode *ptr, bool test_only, const char *path) {}
+};
+
+struct OneSetChain {
+    mp::RouterChain router;
+    mp::filter::VirtualDB vdb;
+    FilterOneSetBackend backend;
+    mp::Session session;
+    OneSetChain() {
+        const char *conf =
+            "<filter type=\"virt_db\""
+            " xmlns=\"http://indexdata.com/metaproxy\">"
+            "<max-backends>3</max-backends>"
+            "<virtual><database>*</database><target>t</target></virtual>"
+            "</filter>";
+        xmlDocPtr doc = xmlParseMemory(conf, strlen(conf));
+        BOOST_REQUIRE(doc);
+        vdb.configure(xmlDocGetRootElement(doc), false, 0);
+        xmlFreeDoc(doc);
+        router.append(vdb);
+        router.append(backend);
+        mp::odr odr;
+        Z_GDU *gdu = send(zget_APDU(odr, Z_APDU_initRequest));
+        BOOST_REQUIRE(gdu && gdu->which == Z_GDU_Z3950 &&
+                      gdu->u.z3950->which == Z_APDU_initResponse);
+    }
+    ~OneSetChain() {
+        mp::Package pack;
+        pack.session() = session;
+        pack.session().close();
+        pack.router(router).move();
+    }
+    Z_GDU *send(Z_APDU *apdu) {
+        pack.session() = session;
+        pack.request() = apdu;
+        pack.router(router).move();
+        return pack.response().get();
+    }
+    // Searches term in db into result set name; true if it worked.
+    bool search(const char *db, const char *term, const char *name) {
+        mp::odr odr;
+        Z_APDU *apdu = zget_APDU(odr, Z_APDU_searchRequest);
+        mp::util::pqf(odr, apdu, term);
+        apdu->u.searchRequest->resultSetName = odr_strdup(odr, name);
+        apdu->u.searchRequest->num_databaseNames = 1;
+        apdu->u.searchRequest->databaseNames = (char **)
+            odr_malloc(odr, sizeof(char *));
+        apdu->u.searchRequest->databaseNames[0] = odr_strdup(odr, db);
+        Z_GDU *gdu = send(apdu);
+        return gdu && gdu->which == Z_GDU_Z3950 &&
+            gdu->u.z3950->which == Z_APDU_searchResponse &&
+            !gdu->u.z3950->u.searchResponse->records;
+    }
+    // The record of result set name, or "gone" if the set does not
+    // exist.
+    std::string present(const char *name) {
+        mp::odr odr;
+        Z_APDU *apdu = zget_APDU(odr, Z_APDU_presentRequest);
+        apdu->u.presentRequest->resultSetId = odr_strdup(odr, name);
+        Z_GDU *gdu = send(apdu);
+        BOOST_REQUIRE(gdu && gdu->which == Z_GDU_Z3950 &&
+                      gdu->u.z3950->which == Z_APDU_presentResponse);
+        Z_Records *r = gdu->u.z3950->u.presentResponse->records;
+        BOOST_REQUIRE(r);
+        if (r->which == Z_Records_NSD)
+        {
+            BOOST_CHECK_EQUAL(*r->u.nonSurrogateDiagnostic->condition,
+                              YAZ_BIB1_SPECIFIED_RESULT_SET_DOES_NOT_EXIST);
+            return "gone";
+        }
+        BOOST_REQUIRE(r->which == Z_Records_DBOSD);
+        Odr_oct *oct = r->u.databaseOrSurDiagnostics->records[0]->
+            u.databaseRecord->u.octet_aligned;
+        return std::string((const char *) oct->buf, oct->len);
+    }
+    int open() { return backend.inits - backend.closes; }
+    mp::Package pack;
+};
+
+// Without named result sets each result set needs a backend session
+// of its own; max-backends limits them.
+BOOST_AUTO_TEST_CASE( test_filter_virt_db_max_backends )
+{
+    OneSetChain c;
+    BOOST_CHECK(c.search("db", "a", "s1"));
+    BOOST_CHECK(c.search("db", "b", "s2"));
+    BOOST_CHECK(c.search("db", "c", "s3"));
+    BOOST_CHECK_EQUAL(c.backend.inits, 3);
+    BOOST_CHECK_EQUAL(c.present("s1"), "<t>a</t>");
+    BOOST_CHECK_EQUAL(c.present("s2"), "<t>b</t>");
+    BOOST_CHECK_EQUAL(c.present("s3"), "<t>c</t>");
+
+    // s4 reuses the backend of s1, used least recently
+    BOOST_CHECK(c.search("db", "d", "s4"));
+    BOOST_CHECK_EQUAL(c.backend.inits, 3);
+    BOOST_CHECK_EQUAL(c.present("s1"), "gone");
+    BOOST_CHECK_EQUAL(c.present("s2"), "<t>b</t>");
+    BOOST_CHECK_EQUAL(c.present("s4"), "<t>d</t>");
+
+    int i;
+    for (i = 5; i < 50; i++)
+    {
+        char name[10];
+        sprintf(name, "s%d", i);
+        BOOST_CHECK(c.search("db", "x", name));
+    }
+    BOOST_CHECK_EQUAL(c.backend.inits, 3);
+    BOOST_CHECK_EQUAL(c.open(), 3);
+
+    // other databases: the least recently used backend is closed
+    for (i = 0; i < 6; i++)
+    {
+        char db[10];
+        sprintf(db, "other%d", i);
+        BOOST_CHECK(c.search(db, "y", "o"));
+    }
+    BOOST_CHECK_EQUAL(c.open(), 3);
+    BOOST_CHECK_EQUAL(c.backend.closes, 6);
+}
+
+// Replacing a result set must not change another.
+BOOST_AUTO_TEST_CASE( test_filter_virt_db_replace_set )
+{
+    OneSetChain c;
+    BOOST_CHECK(c.search("db", "a", "s1"));
+    BOOST_CHECK(c.search("db", "b", "s2"));
+    BOOST_CHECK(c.search("db", "c", "s2"));
+    BOOST_CHECK_EQUAL(c.present("s1"), "<t>a</t>");
+    BOOST_CHECK_EQUAL(c.present("s2"), "<t>c</t>");
+    BOOST_CHECK_EQUAL(c.backend.inits, 2);
+}
 
 /*
  * Local variables:
