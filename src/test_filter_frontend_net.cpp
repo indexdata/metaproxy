@@ -138,7 +138,7 @@ BOOST_AUTO_TEST_CASE(test_filter_frontend_net_3)
     pack.router(router).move();
 }
 
-// Answers HTTP requests after a delay, so that their responses come
+// Answers HTTP requests, and Z39.50 searches, after a delay, so that their responses come
 // back from the thread pool after later pipelined requests were read,
 // and counts the close packages it sees. The body names the path.
 class FilterSlowHTTP : public mp::filter::Base
@@ -169,6 +169,18 @@ public:
             res->u.HTTP_Response->content_buf = odr_strdup(odr, body.c_str());
             res->u.HTTP_Response->content_len = body.length();
             package.response() = res;
+        }
+        else if (gdu && gdu->which == Z_GDU_Z3950 &&
+                 gdu->u.z3950->which == Z_APDU_searchRequest)
+        {
+            {
+                boost::mutex::scoped_lock lock(m_mutex);
+                m_requests++;
+            }
+            boost::this_thread::sleep(boost::posix_time::milliseconds(300));
+            mp::odr odr;
+            package.response() =
+                odr.create_searchResponse(gdu->u.z3950, 0, 0);
         }
     }
     void configure(const xmlNode *ptr, bool test_only, const char *path) {}
@@ -202,14 +214,16 @@ struct PipelinedClient
 {
     PipelinedClient(const char *addr) : m_addr(addr), m_closed(false) {}
     void run(const char *req, size_t expect, bool expect_close,
-             int hold_ms = 0)
+             int hold_ms = 0, size_t req_len = 0)
     {
         void *ap;
         COMSTACK cs = cs_create_host(m_addr, 1, &ap);
         if (!cs)
             return;
+        if (!req_len)
+            req_len = strlen(req);
         if (cs_connect(cs, ap) == 0 &&
-            cs_put(cs, const_cast<char *>(req), strlen(req)) == 0)
+            cs_put(cs, const_cast<char *>(req), (int) req_len) == 0)
         {
             if (hold_ms)
             {
@@ -255,6 +269,12 @@ struct PipelinedClient
                                   gdu->u.HTTP_Response->content_len);
                     m_results.push_back(h);
                 }
+                else if (gdu && gdu->which == Z_GDU_Z3950)
+                {
+                    HttpResult h;
+                    h.code = -1;  // a Z39.50 response
+                    m_results.push_back(h);
+                }
                 odr_destroy(odr);
             }
             xfree(buf);
@@ -298,17 +318,19 @@ static int run_frontend(const char *filter_xml, F client,
 struct OneClient
 {
     OneClient(PipelinedClient *c, const char *req, size_t expect,
-              bool expect_close) :
-        m_c(c), m_req(req), m_expect(expect), m_expect_close(expect_close) {}
+              bool expect_close, size_t req_len = 0) :
+        m_c(c), m_req(req), m_expect(expect), m_expect_close(expect_close),
+        m_req_len(req_len) {}
     void operator()()
     {
         boost::this_thread::sleep(boost::posix_time::milliseconds(300));
-        m_c->run(m_req, m_expect, m_expect_close);
+        m_c->run(m_req, m_expect, m_expect_close, 0, m_req_len);
     }
     PipelinedClient *m_c;
     const char *m_req;
     size_t m_expect;
     bool m_expect_close;
+    size_t m_req_len;
 };
 
 static bool has(const std::string &s, const char *what)
@@ -429,6 +451,39 @@ BOOST_AUTO_TEST_CASE(test_filter_frontend_net_pipeline_limit)
     BOOST_CHECK(c.m_closed);
     BOOST_CHECK(c.m_results.size() < 64u);
     BOOST_CHECK_EQUAL(closes, 1);
+}
+
+// Likewise for Z39.50: a client that pipelines more requests than may
+// be in progress at a time is disconnected, and the rest are not run.
+// The requests used to be queued without limit, until the queue of the
+// thread pool was full and the main thread blocked.
+BOOST_AUTO_TEST_CASE(test_filter_frontend_net_z3950_pipeline_limit)
+{
+    static std::string req;
+    for (int i = 0; i < 70; i++)
+    {
+        mp::odr odr;
+        Z_APDU *apdu = zget_APDU(odr, Z_APDU_searchRequest);
+        mp::util::pqf(odr, apdu, "x");
+        apdu->u.searchRequest->num_databaseNames = 1;
+        apdu->u.searchRequest->databaseNames = (char **)
+            odr_malloc(odr, sizeof(char *));
+        apdu->u.searchRequest->databaseNames[0] = odr_strdup(odr, "Default");
+        ODR enc = odr_createmem(ODR_ENCODE);
+        BOOST_REQUIRE(z_APDU(enc, &apdu, 0, 0));
+        int len;
+        char *buf = odr_getbuf(enc, &len, 0);
+        req.append(buf, len);
+        odr_destroy(enc);
+    }
+    PipelinedClient c("unix:socket_fn");
+    int requests = 0;
+    run_frontend(
+        "<filter><port>unix:socket_fn</port><threads>2</threads></filter>",
+        OneClient(&c, req.data(), 70, true, req.size()), &requests);
+    BOOST_CHECK(c.m_closed);
+    BOOST_CHECK(c.m_results.size() < 64u);
+    BOOST_CHECK(requests <= 64);
 }
 
 // A client that disconnects while its request runs. The close package

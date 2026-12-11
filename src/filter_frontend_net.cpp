@@ -520,9 +520,12 @@ void yf::FrontendNet::ZAssocChild::report(Z_HTTP_Request *hreq,
     send_http(seq, gdu_res, session.is_closed());
 }
 
-// The most HTTP requests of a connection that may wait for their
-// responses to be sent, those running and those done but waiting for
-// earlier ones. A client that pipelines more is disconnected.
+// The most requests of a connection that may be in the thread pool,
+// and the most HTTP requests that may wait for their responses to be
+// sent, those running and those done but waiting for earlier ones. A
+// client that pipelines more is disconnected. It is no more than the
+// thread pool queues for one thread, so one connection cannot fill the
+// queue.
 static const unsigned long max_http_outstanding = 64;
 
 // Whether the response to hreq closes the connection, as
@@ -543,6 +546,19 @@ void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
     // and close() lets failNotify delete us when they are all done.
     if (m_http_closing || m_http_input_closed)
         return;  // a response closes the connection; ignore the rest
+    // A connection may have this many requests in the thread pool. A
+    // client that pipelined without limit filled its queue, which then
+    // blocked the main thread in put(), and so every other client and
+    // the handling of signals.
+    if (m_no_requests >= (int) max_http_outstanding)
+    {
+        yaz_log(YLOG_LOG, "%s: more than %lu requests in progress;"
+                " closing", m_peer.c_str(), max_http_outstanding);
+        m_http_closing = true;
+        if (!m_session.is_closed())
+            close();
+        return;
+    }
     if (z_pdu && z_pdu->which == Z_GDU_HTTP_Request)
     {
         if (m_http_seq_next - m_http_seq_send >= max_http_outstanding)
