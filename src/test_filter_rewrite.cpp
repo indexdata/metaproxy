@@ -30,6 +30,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <boost/lexical_cast.hpp>
 
 #include <yaz/log.h>
+#include <libxml/parser.h>
+#include <string.h>
+#include <time.h>
 
 #define BOOST_TEST_MAIN
 #define BOOST_TEST_DYN_LINK
@@ -453,6 +456,125 @@ BOOST_AUTO_TEST_CASE( test_filter_rewrite_2 )
         std::cout << std::endl;
         BOOST_CHECK (false);
     }
+}
+
+// Backend: keeps the body of the request, and answers with an HTML
+// page of the given body.
+class HtmlBackend : public mp::filter::Base {
+public:
+    std::string page;
+    mutable std::string request_body;
+    mutable std::string request_length;  // its Content-Length header
+    void process(mp::Package &package) const {
+        Z_GDU *gdu = package.request().get();
+        if (!gdu || gdu->which != Z_GDU_HTTP_Request)
+            return;
+        Z_HTTP_Request *hreq = gdu->u.HTTP_Request;
+        request_body.assign(hreq->content_buf ? hreq->content_buf : "",
+                            hreq->content_len);
+        const char *len = z_HTTP_header_lookup(hreq->headers,
+                                               "Content-Length");
+        request_length = len ? len : "";
+        mp::odr odr;
+        Z_GDU *res = odr.create_HTTP_Response(package.session(), hreq, 200);
+        Z_HTTP_Response *hres = res->u.HTTP_Response;
+        z_HTTP_header_set(odr, &hres->headers, "Content-Type", "text/html");
+        hres->content_buf = odr_strdup(odr, page.c_str());
+        hres->content_len = (int) page.length();
+        package.response() = res;
+    }
+    void configure(const xmlNode *ptr, bool test_only, const char *path) {}
+};
+
+// Runs a request with body req_body (a POST if not empty) through
+// http_rewrite with the given rules, which apply to the text of p
+// elements in the request and the response; returns the body of the
+// response.
+static std::string rewrite_p(const char *rules, HtmlBackend &backend,
+                             const std::string &req_body = "")
+{
+    std::string conf = std::string(
+        "<filter type=\"http_rewrite\">"
+        " <request>") + rules +
+        "  <content type=\"html\" mime=\"text/html\">"
+        "   <within tag=\"p\" attr=\"#text\" rule=\"r\"/>"
+        "  </content>"
+        " </request>"
+        " <response>" + rules +
+        "  <content type=\"html\" mime=\"text/html\">"
+        "   <within tag=\"p\" attr=\"#text\" rule=\"r\"/>"
+        "  </content>"
+        " </response>"
+        "</filter>";
+    mp::RouterChain router;
+    mp::filter::HttpRewrite fhr;
+    xmlDocPtr doc = xmlParseMemory(conf.c_str(), (int) conf.size());
+    BOOST_REQUIRE(doc);
+    fhr.configure(xmlDocGetRootElement(doc), true, "");
+    xmlFreeDoc(doc);
+    router.append(fhr);
+    router.append(backend);
+
+    mp::odr odr;
+    Z_GDU *gdu = z_get_HTTP_Request_uri(odr, "http://host/page", 0, 0);
+    Z_HTTP_Request *hreq = gdu->u.HTTP_Request;
+    if (req_body.length())
+    {
+        hreq->method = odr_strdup(odr, "POST");
+        z_HTTP_header_set(odr, &hreq->headers, "Content-Type", "text/html");
+        z_HTTP_header_set(odr, &hreq->headers, "Content-Length",
+                          mp::util::to_string(req_body.length()).c_str());
+        hreq->content_buf = odr_strdup(odr, req_body.c_str());
+        hreq->content_len = (int) req_body.length();
+    }
+    mp::Package pack;
+    pack.request() = gdu;
+    pack.router(router).move();
+    Z_GDU *res = pack.response().get();
+    BOOST_REQUIRE(res && res->which == Z_GDU_HTTP_Response);
+    Z_HTTP_Response *hres = res->u.HTTP_Response;
+    return std::string(hres->content_buf ? hres->content_buf : "",
+                       hres->content_len);
+}
+
+// A rewritten request body must go on with its own length: the
+// request kept its old Content-Length, which http_client would send,
+// and the server would take the rest of the body as a new request.
+BOOST_AUTO_TEST_CASE( test_filter_rewrite_request_length )
+{
+    HtmlBackend backend;
+    backend.page = "<p>x</p>";
+    rewrite_p("<rule name=\"r\"><rewrite from='a' to='aaaa'/></rule>",
+              backend, "<p>a</p>");
+    BOOST_CHECK_EQUAL(backend.request_body, "<p>aaaa</p>");
+    BOOST_CHECK_EQUAL(backend.request_length, "11");
+}
+
+// Every pattern used to be searched again after each replacement, to
+// the end of the text: quadratic in its length.
+BOOST_AUTO_TEST_CASE( test_filter_rewrite_long_text )
+{
+    yaz_log_init_level(YLOG_FATAL);  // a log line for each replacement
+    HtmlBackend backend;
+    backend.page = "<p>" + std::string(100000, 'a') + "</p>";
+    time_t t0 = time(0);
+    std::string body = rewrite_p(
+        "<rule name=\"r\"><rewrite from='a' to='b'/>"
+        "<rewrite from='never' to='x'/></rule>", backend);
+    BOOST_CHECK(time(0) - t0 < 10);
+    BOOST_CHECK(body == "<p>" + std::string(100000, 'b') + "</p>");
+    yaz_log_init_level(YLOG_DEFAULT_LEVEL);
+}
+
+// A pattern that matches the empty string must not loop for good.
+BOOST_AUTO_TEST_CASE( test_filter_rewrite_empty_match )
+{
+    HtmlBackend backend;
+    backend.page = "<p>xab</p>";
+    BOOST_CHECK_EQUAL(
+        rewrite_p("<rule name=\"r\"><rewrite from='x*' to='-'/></rule>",
+                  backend),
+        "<p>--a-b-</p>");
 }
 
 /*
