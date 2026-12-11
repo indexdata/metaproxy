@@ -175,7 +175,8 @@ namespace metaproxy_1 {
 
             int result_set_ref(ODR o,
                                const Databases &databases,
-                               Z_RPNStructure *s, std::string &rset);
+                               Z_RPNStructure *s, std::string &rset,
+                               int &operators);
             void get_set(mp::Package &package,
                          const Z_APDU *apdu_req,
                          const Databases &databases,
@@ -1004,10 +1005,24 @@ restart:
     found_backend->m_sets.push_back(found_set);
 }
 
+// Boolean operators allowed in a query once result set references
+// are replaced by their queries. A reference copies the whole query
+// of its set, so without a limit each search could double the size.
+static const int max_query_operators = 1000;
+
+static int count_operators(const Z_RPNStructure *s)
+{
+    if (s->which != Z_RPNStructure_complex)
+        return 0;
+    return 1 + count_operators(s->u.complex->s1)
+        + count_operators(s->u.complex->s2);
+}
+
 int yf::SessionShared::Frontend::result_set_ref(ODR o,
                                                 const Databases &databases,
                                                 Z_RPNStructure *s,
-                                                std::string &rset)
+                                                std::string &rset,
+                                                int &operators)
 {
     int ret = 0;
     switch (s->which)
@@ -1031,9 +1046,13 @@ int yf::SessionShared::Frontend::result_set_ref(ODR o,
             else
             {
                 yazpp_1::Yaz_Z_Query query = fset_it->second->get_query();
-                Z_Query *q = yaz_copy_Z_Query(query.get_Z_Query(), o);
+                Z_Query *q = query.get_Z_Query();
                 if (q->which == Z_Query_type_1 || q->which == Z_Query_type_101)
                 {
+                    operators += count_operators(q->u.type_1->RPNStructure);
+                    if (operators > max_query_operators)
+                        return YAZ_BIB1_TOO_MANY_BOOLEAN_OPERATORS;
+                    q = yaz_copy_Z_Query(q, o);
                     s->which = q->u.type_1->RPNStructure->which;
                     s->u.simple = q->u.type_1->RPNStructure->u.simple;
                 }
@@ -1045,9 +1064,11 @@ int yf::SessionShared::Frontend::result_set_ref(ODR o,
         }
         break;
     case Z_RPNStructure_complex:
-        ret = result_set_ref(o, databases, s->u.complex->s1, rset);
+        ret = result_set_ref(o, databases, s->u.complex->s1, rset,
+                             operators);
         if (!ret)
-            ret = result_set_ref(o, databases, s->u.complex->s2, rset);
+            ret = result_set_ref(o, databases, s->u.complex->s2, rset,
+                                 operators);
         break;
     }
     return ret;
@@ -1092,8 +1113,11 @@ void yf::SessionShared::Frontend::search(mp::Package &package,
     {
         mp::odr odr;
         std::string rset;
-        int diag = result_set_ref(odr, databases, q->u.type_1->RPNStructure,
-                                  rset);
+        int operators = count_operators(q->u.type_1->RPNStructure);
+        int diag = operators > max_query_operators ?
+            YAZ_BIB1_TOO_MANY_BOOLEAN_OPERATORS :
+            result_set_ref(odr, databases, q->u.type_1->RPNStructure,
+                           rset, operators);
         if (diag)
         {
             Z_APDU *apdu =

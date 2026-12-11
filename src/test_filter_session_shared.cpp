@@ -133,6 +133,31 @@ static Odr_int search(mp::RouterChain &router, mp::Session &session)
     return -1;
 }
 
+// Searches query into result set name. Returns the hit count, or
+// minus the diagnostic if the search failed.
+static Odr_int search_set(mp::RouterChain &router, mp::Session &session,
+                          const char *query, const char *name)
+{
+    mp::odr odr;
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_searchRequest);
+    BOOST_REQUIRE(mp::util::pqf(odr, apdu, query));
+    apdu->u.searchRequest->resultSetName = odr_strdup(odr, name);
+    apdu->u.searchRequest->num_databaseNames = 1;
+    apdu->u.searchRequest->databaseNames = (char **)
+        odr_malloc(odr, sizeof(char *));
+    apdu->u.searchRequest->databaseNames[0] = odr_strdup(odr, "Default");
+    mp::Package pack;
+    send(router, session, apdu, pack);
+    Z_GDU *gdu = pack.response().get();
+    BOOST_REQUIRE(gdu && gdu->which == Z_GDU_Z3950 &&
+                  gdu->u.z3950->which == Z_APDU_searchResponse);
+    Z_SearchResponse *res = gdu->u.z3950->u.searchResponse;
+    if (!res->records)
+        return *res->resultCount;
+    BOOST_REQUIRE(res->records->which == Z_Records_NSD);
+    return -*res->records->u.nonSurrogateDiagnostic->condition;
+}
+
 static void close_session(mp::RouterChain &router, mp::Session &session)
 {
     mp::Package pack;
@@ -256,6 +281,54 @@ BOOST_AUTO_TEST_CASE( test_filter_session_shared_removed_at_limit )
 {
     removed_while_waiting(
         "<filter type=\"session_shared\"><session max=\"1\"/></filter>");
+}
+
+// PQF for a balanced tree of n @or operators
+static std::string or_tree(int n)
+{
+    if (n == 0)
+        return "x";
+    int left = (n - 1) / 2;
+    return "@or " + or_tree(left) + " " + or_tree(n - 1 - left);
+}
+
+// A result set reference is replaced by the query of the set, so a
+// chain of searches that each refer twice to the one before doubles
+// the query each time. The expanded query must be limited.
+BOOST_AUTO_TEST_CASE( test_filter_session_shared_set_growth )
+{
+    FilterBackend backend;
+    mp::RouterChain router;
+    mp::filter::SessionShared ss;
+    router.append(ss);
+    router.append(backend);
+
+    mp::Session a;
+    BOOST_REQUIRE(init(router, a));
+    BOOST_REQUIRE_EQUAL(search_set(router, a, "x", "s0"), 10);
+
+    // s<i> has 2^i - 1 operators: s9 has 511, s10 would have 1023
+    int i;
+    for (i = 1; i <= 10; i++)
+    {
+        char query[100], name[10];
+        sprintf(query, "@and @set s%d @set s%d", i - 1, i - 1);
+        sprintf(name, "s%d", i);
+        Odr_int r = search_set(router, a, query, name);
+        if (i < 10)
+            BOOST_CHECK_EQUAL(r, 10);
+        else
+            BOOST_CHECK_EQUAL(r, -YAZ_BIB1_TOO_MANY_BOOLEAN_OPERATORS);
+    }
+    // without references: at the limit and above it
+    BOOST_CHECK_EQUAL(search_set(router, a, or_tree(1000).c_str(), "big"),
+                      10);
+    BOOST_CHECK_EQUAL(search_set(router, a, or_tree(1001).c_str(), "big"),
+                      -YAZ_BIB1_TOO_MANY_BOOLEAN_OPERATORS);
+    // a reference to the largest set still works
+    BOOST_CHECK_EQUAL(search_set(router, a, "@set s9", "t"), 10);
+
+    close_session(router, a);
 }
 
 /*
