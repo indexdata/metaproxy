@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #endif
 #include <sstream>
 #include <iomanip>
+#include <map>
 #include <metaproxy/util.hpp>
 #include "pipe.hpp"
 #include <metaproxy/filter.hpp>
@@ -127,12 +128,15 @@ namespace metaproxy_1 {
                         const char *peername);
             int m_no_requests;
             Port *m_port;
+            void send_http(unsigned long seq, Z_GDU *gdu, bool close_after);
+            bool session_closed() const { return m_session.is_closed(); }
         private:
             yazpp_1::IPDU_Observer* sessionNotify(
                 yazpp_1::IPDU_Observable *the_PDU_Observable,
                 int fd);
             void recv_GDU(Z_GDU *apdu, int len);
-            void report(Z_HTTP_Request *hreq);
+            void report(Z_HTTP_Request *hreq, unsigned long seq);
+            void deliver_http(Z_GDU *gdu, bool close_after);
             void failNotify();
             void timeoutNotify();
             void connectNotify();
@@ -145,12 +149,24 @@ namespace metaproxy_1 {
             Rep *m_p;
             yazpp_1::LimitConnect &m_limit_http_req;
             std::string m_peer;
+            // HTTP responses must be sent in request order. Each HTTP
+            // request gets a sequence number. A response that is ready
+            // before those of earlier requests waits in m_http_pending.
+            struct HttpPending {
+                yazpp_1::GDU *gdu;
+                bool close_after;
+            };
+            unsigned long m_http_seq_next;
+            unsigned long m_http_seq_send;
+            bool m_http_closing;
+            std::map<unsigned long, HttpPending> m_http_pending;
         };
         class FrontendNet::ThreadPoolPackage : public mp::IThreadPoolMsg {
         public:
             ThreadPoolPackage(mp::Package *package,
                               yf::FrontendNet::ZAssocChild *ses,
-                              Rep *rep);
+                              Rep *rep, bool http = false,
+                              unsigned long http_seq = 0);
             ~ThreadPoolPackage();
             IThreadPoolMsg *handle();
             void result(const char *t_info);
@@ -160,6 +176,8 @@ namespace metaproxy_1 {
             ZAssocChild *m_assoc_child;
             mp::Package *m_package;
             Rep *m_p;
+            bool m_http;
+            unsigned long m_http_seq;
         };
         class FrontendNet::ZAssocServer : public yazpp_1::Z_Assoc {
         public:
@@ -191,8 +209,10 @@ namespace metaproxy_1 {
 
 yf::FrontendNet::ThreadPoolPackage::ThreadPoolPackage(mp::Package *package,
                                                       ZAssocChild *ses,
-                                                      Rep *rep) :
-    m_assoc_child(ses), m_package(package), m_p(rep)
+                                                      Rep *rep, bool http,
+                                                      unsigned long http_seq) :
+    m_assoc_child(ses), m_package(package), m_p(rep), m_http(http),
+    m_http_seq(http_seq)
 {
     timer = yaz_timing_create();
 }
@@ -223,7 +243,11 @@ void yf::FrontendNet::ThreadPoolPackage::result(const char *t_info)
     if (gdu->get())
     {
         int len;
-        m_assoc_child->send_GDU(gdu->get(), &len);
+        if (m_http)
+            m_assoc_child->send_http(m_http_seq, gdu->get(),
+                                     m_package->session().is_closed());
+        else
+            m_assoc_child->send_GDU(gdu->get(), &len);
 
         yaz_timing_stop(timer);
         double duration = yaz_timing_get_real(timer);
@@ -278,17 +302,26 @@ void yf::FrontendNet::ThreadPoolPackage::result(const char *t_info)
         else if (z_gdu && z_gdu->which == Z_GDU_HTTP_Request)
         {
             // For HTTP, respond with Server Error
-            int len;
             mp::odr odr;
             Z_GDU *zgdu_res
                 = odr.create_HTTP_Response(m_package->session(),
                                            z_gdu->u.HTTP_Request, 500);
-            m_assoc_child->send_GDU(zgdu_res, &len);
+            m_assoc_child->send_http(m_http_seq, zgdu_res, true);
         }
         m_package->session().close();
     }
+    else if (m_http)
+    {
+        // closed without a response: close once earlier ones are sent
+        m_assoc_child->send_http(m_http_seq, 0, true);
+    }
 
-    if (m_assoc_child->m_no_requests == 0 && m_package->session().is_closed())
+    // The package carries its own copy of the session, so a request that
+    // was running when the association failed has an open session here.
+    // An HTTP response that closes is handled by send_http, in order.
+    if (m_assoc_child->m_no_requests == 0 &&
+        (m_assoc_child->session_closed() ||
+         (!m_http && m_package->session().is_closed())))
     {
         m_assoc_child->close();
     }
@@ -315,6 +348,9 @@ yf::FrontendNet::ZAssocChild::ZAssocChild(
 {
     m_thread_pool_observer = my_thread_pool;
     m_no_requests = 0;
+    m_http_seq_next = 0;
+    m_http_seq_send = 0;
+    m_http_closing = false;
     m_delete_flag = false;
     m_package = package;
     m_port = port;
@@ -349,14 +385,70 @@ yazpp_1::IPDU_Observer *yf::FrontendNet::ZAssocChild::sessionNotify(
 
 yf::FrontendNet::ZAssocChild::~ZAssocChild()
 {
+    std::map<unsigned long, HttpPending>::iterator it;
+    for (it = m_http_pending.begin(); it != m_http_pending.end(); it++)
+        delete it->second.gdu;
     m_p->m_peerStat.remove(m_peer);
 }
 
-void yf::FrontendNet::ZAssocChild::report(Z_HTTP_Request *hreq)
+// Sends the response to HTTP request number seq, or, if responses to
+// earlier requests are still outstanding, keeps a copy until they are
+// sent. gdu may be 0 for a request that ends without a response. With
+// close_after the connection is closed after the response.
+void yf::FrontendNet::ZAssocChild::send_http(unsigned long seq, Z_GDU *gdu,
+                                             bool close_after)
+{
+    if (m_http_closing)
+        return;  // an earlier response closed the connection
+    if (seq != m_http_seq_send)
+    {
+        HttpPending pending;
+        pending.gdu = gdu ? new yazpp_1::GDU(gdu) : 0;
+        pending.close_after = close_after;
+        m_http_pending[seq] = pending;
+        return;
+    }
+    deliver_http(gdu, close_after);
+    m_http_seq_send++;
+    std::map<unsigned long, HttpPending>::iterator it;
+    while (!m_http_closing &&
+           (it = m_http_pending.find(m_http_seq_send)) != m_http_pending.end())
+    {
+        HttpPending pending = it->second;
+        m_http_pending.erase(it);
+        deliver_http(pending.gdu ? pending.gdu->get() : 0,
+                     pending.close_after);
+        delete pending.gdu;
+        m_http_seq_send++;
+    }
+}
+
+void yf::FrontendNet::ZAssocChild::deliver_http(Z_GDU *gdu, bool close_after)
+{
+    if (gdu)
+    {
+        int len;
+        send_GDU(gdu, &len);
+    }
+    if (close_after)
+    {
+        m_http_closing = true;
+        // With the session open, failNotify sends the close package
+        // through the chain and does not delete this.
+        if (!m_session.is_closed())
+            close();
+    }
+}
+
+void yf::FrontendNet::ZAssocChild::report(Z_HTTP_Request *hreq,
+                                          unsigned long seq)
 {
     mp::odr o;
 
-    Z_GDU *gdu_res = o.create_HTTP_Response(m_session, hreq, 200);
+    // A copy: the response may close it, and m_session must stay open
+    // until failNotify sends the close package through the chain.
+    mp::Session session(m_session);
+    Z_GDU *gdu_res = o.create_HTTP_Response(session, hreq, 200);
 
     Z_HTTP_Response *hres = gdu_res->u.HTTP_Response;
 
@@ -420,8 +512,7 @@ void yf::FrontendNet::ZAssocChild::report(Z_HTTP_Request *hreq)
     hres->content_len = w.len();
     hres->content_buf = (char *) w.buf();
 
-    int len;
-    send_GDU(gdu_res, &len);
+    send_http(seq, gdu_res, session.is_closed());
 }
 
 void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
@@ -430,11 +521,18 @@ void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
     // their ThreadPoolPackage refers to this object. Never delete this
     // here: a request that is not queued is answered or closed in place
     // and close() lets failNotify delete us when they are all done.
+    if (m_http_closing)
+        return;  // a response closes the connection; ignore the rest
     mp::Package *p = new mp::Package(m_session, m_origin);
+    bool http = false;
+    unsigned long http_seq = 0;
 
     if (z_pdu && z_pdu->which == Z_GDU_HTTP_Request)
     {
         Z_HTTP_Request *hreq = z_pdu->u.HTTP_Request;
+
+        http = true;
+        http_seq = m_http_seq_next++;
 
         const char *f = z_HTTP_header_lookup(hreq->headers, "X-Forwarded-For");
         if (f)
@@ -443,7 +541,7 @@ void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
         if (m_p->m_stat_req.length()
             && !strcmp(hreq->path, m_p->m_stat_req.c_str()))
         {
-            report(hreq);
+            report(hreq, http_seq);
             delete p;
             return;
         }
@@ -482,18 +580,18 @@ void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
                 if (con_sz < it->value)
                     break;
                 mp::odr o;
-                Z_GDU *gdu_res = o.create_HTTP_Response(m_session, hreq, 500);
-                int len;
-                send_GDU(gdu_res, &len);
+                mp::Session session(m_session);
+                Z_GDU *gdu_res = o.create_HTTP_Response(session, hreq, 500);
+                send_http(http_seq, gdu_res, true);
                 delete p;
-                close();
                 return;
             }
         }
         m_limit_http_req.add_connect(peername.c_str());
     }
     m_no_requests++;
-    ThreadPoolPackage *tp = new ThreadPoolPackage(p, this, m_p);
+    ThreadPoolPackage *tp = new ThreadPoolPackage(p, this, m_p,
+                                                  http, http_seq);
     m_thread_pool_observer->put(tp);
 }
 
