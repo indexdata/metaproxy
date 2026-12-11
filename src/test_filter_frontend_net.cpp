@@ -140,7 +140,7 @@ BOOST_AUTO_TEST_CASE(test_filter_frontend_net_3)
 
 // Answers HTTP requests after a delay, so that their responses come
 // back from the thread pool after later pipelined requests were read,
-// and counts the close packages it sees.
+// and counts the close packages it sees. The body names the path.
 class FilterSlowHTTP : public mp::filter::Base
 {
 public:
@@ -158,8 +158,13 @@ public:
         {
             boost::this_thread::sleep(boost::posix_time::milliseconds(300));
             mp::odr odr;
-            package.response() = odr.create_HTTP_Response(
+            Z_GDU *res = odr.create_HTTP_Response(
                 package.session(), gdu->u.HTTP_Request, 200);
+            std::string body = std::string("slow ")
+                + gdu->u.HTTP_Request->path;
+            res->u.HTTP_Response->content_buf = odr_strdup(odr, body.c_str());
+            res->u.HTTP_Response->content_len = body.length();
+            package.response() = res;
         }
     }
     void configure(const xmlNode *ptr, bool test_only, const char *path) {}
@@ -173,45 +178,73 @@ private:
     mutable int m_closes;
 };
 
-// Sends the given bytes in one write and collects the status codes of
-// the HTTP responses until it has the expected number, the server
-// closes, or 3 seconds pass. Then it closes the connection.
+struct HttpResult
+{
+    int code;
+    std::string body;
+};
+
+// One connection: sends the given bytes in one write and collects the
+// HTTP responses until it has the expected number, then, if expect_close
+// is set, until the server closes. Gives up after 3 seconds. With
+// hold_ms it instead closes that long after the write.
 struct PipelinedClient
 {
-    PipelinedClient(const char *addr, const char *req, size_t expect,
-                    std::vector<int> *codes) :
-        m_addr(addr), m_req(req), m_expect(expect), m_codes(codes) {}
-    void operator()()
+    PipelinedClient(const char *addr) : m_addr(addr), m_closed(false) {}
+    void run(const char *req, size_t expect, bool expect_close,
+             int hold_ms = 0)
     {
-        boost::this_thread::sleep(boost::posix_time::milliseconds(300));
         void *ap;
         COMSTACK cs = cs_create_host(m_addr, 1, &ap);
         if (!cs)
             return;
         if (cs_connect(cs, ap) == 0 &&
-            cs_put(cs, const_cast<char *>(m_req), strlen(m_req)) == 0)
+            cs_put(cs, const_cast<char *>(req), strlen(req)) == 0)
         {
+            if (hold_ms)
+            {
+                boost::this_thread::sleep(
+                    boost::posix_time::milliseconds(hold_ms));
+                cs_close(cs);
+                return;
+            }
             cs_set_blocking(cs, 0);
             char *buf = 0;
             int size = 0;
             time_t end = time(0) + 3;
-            while (m_codes->size() < m_expect && time(0) < end)
+            while ((m_results.size() < expect || expect_close)
+                   && time(0) < end)
             {
-                yaz_poll_fd fd;
-                fd.fd = cs_fileno(cs);
-                fd.input_mask = yaz_poll_read;
-                if (yaz_poll(&fd, 1, 1, 0) <= 0)
-                    continue;
+                // Data already read into the COMSTACK is not seen by poll
+                if (!cs_more(cs))
+                {
+                    yaz_poll_fd fd;
+                    fd.fd = cs_fileno(cs);
+                    fd.input_mask = yaz_poll_read;
+                    if (yaz_poll(&fd, 1, 1, 0) <= 0)
+                        continue;
+                }
                 int r = cs_get(cs, &buf, &size);
                 if (r == 1)
                     continue;
                 if (r <= 0)
+                {
+                    m_closed = true;
                     break;
+                }
                 ODR odr = odr_createmem(ODR_DECODE);
                 Z_GDU *gdu = 0;
                 odr_setbuf(odr, buf, r, 0);
-                if (z_GDU(odr, &gdu, 0, 0) && gdu->which == Z_GDU_HTTP_Response)
-                    m_codes->push_back(gdu->u.HTTP_Response->code);
+                if (z_GDU(odr, &gdu, 0, 0) &&
+                    gdu->which == Z_GDU_HTTP_Response)
+                {
+                    HttpResult h;
+                    h.code = gdu->u.HTTP_Response->code;
+                    h.body.assign(gdu->u.HTTP_Response->content_buf
+                                  ? gdu->u.HTTP_Response->content_buf : "",
+                                  gdu->u.HTTP_Response->content_len);
+                    m_results.push_back(h);
+                }
                 odr_destroy(odr);
             }
             xfree(buf);
@@ -219,14 +252,14 @@ struct PipelinedClient
         cs_close(cs);
     }
     const char *m_addr;
-    const char *m_req;
-    size_t m_expect;
-    std::vector<int> *m_codes;
+    std::vector<HttpResult> m_results;
+    bool m_closed;
 };
 
-static void run_pipelined(const char *filter_xml, const char *req,
-                          size_t expect, std::vector<int> &codes,
-                          int &closes)
+// Runs frontend_net with filter_xml in front of FilterSlowHTTP for a few
+// seconds while the client function runs in a thread.
+template<typename F>
+static int run_frontend(const char *filter_xml, F client)
 {
     mp::RouterChain router;
     mp::filter::FrontendNet filter_front;
@@ -240,49 +273,138 @@ static void run_pipelined(const char *filter_xml, const char *req,
     FilterSlowHTTP filter_slow;
     router.append(filter_slow);
 
-    boost::thread client(
-        PipelinedClient("unix:socket_fn", req, expect, &codes));
+    boost::thread thread(client);
     mp::Package pack;
     pack.router(router).move();
-    client.join();
-    closes = filter_slow.closes();
+    thread.join();
+    return filter_slow.closes();
+}
+
+struct OneClient
+{
+    OneClient(PipelinedClient *c, const char *req, size_t expect,
+              bool expect_close) :
+        m_c(c), m_req(req), m_expect(expect), m_expect_close(expect_close) {}
+    void operator()()
+    {
+        boost::this_thread::sleep(boost::posix_time::milliseconds(300));
+        m_c->run(m_req, m_expect, m_expect_close);
+    }
+    PipelinedClient *m_c;
+    const char *m_req;
+    size_t m_expect;
+    bool m_expect_close;
+};
+
+static bool has(const std::string &s, const char *what)
+{
+    return s.find(what) != std::string::npos;
 }
 
 #ifndef _WIN32
 // A stat request pipelined after a request that is still in the thread
-// pool must not delete the session that the queued request refers to.
+// pool must not delete the session that the queued request refers to,
+// and its response must follow the earlier one.
 BOOST_AUTO_TEST_CASE(test_filter_frontend_net_stat_pipelined)
 {
-    std::vector<int> codes;
-    int closes = 0;
-    run_pipelined(
+    PipelinedClient c("unix:socket_fn");
+    int closes = run_frontend(
         "<filter><port>unix:socket_fn</port>"
         "<stat-req>/stat</stat-req></filter>",
-        "GET /x HTTP/1.1\r\nHost: a\r\n\r\n"
-        "GET /stat HTTP/1.1\r\nHost: a\r\n\r\n",
-        2, codes, closes);
-    // The stat is answered at once, then the queued request.
-    BOOST_REQUIRE_EQUAL(codes.size(), 2u);
-    BOOST_CHECK_EQUAL(codes[0], 200);
-    BOOST_CHECK_EQUAL(codes[1], 200);
+        OneClient(&c,
+                  "GET /x HTTP/1.1\r\nHost: a\r\n\r\n"
+                  "GET /stat HTTP/1.1\r\nHost: a\r\n\r\n", 2, false));
+    BOOST_REQUIRE_EQUAL(c.m_results.size(), 2u);
+    BOOST_CHECK_EQUAL(c.m_results[0].code, 200);
+    BOOST_CHECK(has(c.m_results[0].body, "slow /x"));
+    BOOST_CHECK_EQUAL(c.m_results[1].code, 200);
+    BOOST_CHECK(has(c.m_results[1].body, "<frontend_net>"));
     BOOST_CHECK_EQUAL(closes, 1);
 }
 
-// Likewise for a request refused by http-req-max: the session is closed
-// through the filter chain once the queued request is done.
+// An HTTP/1.0 stat request closes the connection after its response,
+// and the session is closed through the filter chain.
+BOOST_AUTO_TEST_CASE(test_filter_frontend_net_stat_http10)
+{
+    PipelinedClient c("unix:socket_fn");
+    int closes = run_frontend(
+        "<filter><port>unix:socket_fn</port>"
+        "<stat-req>/stat</stat-req></filter>",
+        OneClient(&c,
+                  "GET /x HTTP/1.1\r\nHost: a\r\n\r\n"
+                  "GET /stat HTTP/1.0\r\n\r\n", 2, true));
+    BOOST_REQUIRE_EQUAL(c.m_results.size(), 2u);
+    BOOST_CHECK(has(c.m_results[0].body, "slow /x"));
+    BOOST_CHECK(has(c.m_results[1].body, "<frontend_net>"));
+    BOOST_CHECK(c.m_closed);
+    BOOST_CHECK_EQUAL(closes, 1);
+}
+
+// Likewise for a request refused by http-req-max: the refusal follows
+// the response to the earlier request, then the session is closed
+// through the filter chain.
 BOOST_AUTO_TEST_CASE(test_filter_frontend_net_http_req_max_pipelined)
 {
-    std::vector<int> codes;
-    int closes = 0;
-    run_pipelined(
+    PipelinedClient c("unix:socket_fn");
+    int closes = run_frontend(
         "<filter><port>unix:socket_fn</port>"
         "<http-req-max>1</http-req-max></filter>",
-        "GET /x HTTP/1.1\r\nHost: a\r\n\r\n"
-        "GET /y HTTP/1.1\r\nHost: a\r\n\r\n",
-        2, codes, closes);
-    BOOST_REQUIRE_EQUAL(codes.size(), 1u);
-    BOOST_CHECK_EQUAL(codes[0], 500);
+        OneClient(&c,
+                  "GET /x HTTP/1.1\r\nHost: a\r\n\r\n"
+                  "GET /y HTTP/1.1\r\nHost: a\r\n\r\n", 2, true));
+    BOOST_REQUIRE_EQUAL(c.m_results.size(), 2u);
+    BOOST_CHECK_EQUAL(c.m_results[0].code, 200);
+    BOOST_CHECK(has(c.m_results[0].body, "slow /x"));
+    BOOST_CHECK_EQUAL(c.m_results[1].code, 500);
+    BOOST_CHECK(c.m_closed);
     BOOST_CHECK_EQUAL(closes, 1);
+}
+
+// The same with an HTTP/1.0 request refused.
+BOOST_AUTO_TEST_CASE(test_filter_frontend_net_http_req_max_http10)
+{
+    PipelinedClient c("unix:socket_fn");
+    int closes = run_frontend(
+        "<filter><port>unix:socket_fn</port>"
+        "<http-req-max>1</http-req-max></filter>",
+        OneClient(&c,
+                  "GET /x HTTP/1.1\r\nHost: a\r\n\r\n"
+                  "GET /y HTTP/1.0\r\n\r\n", 2, true));
+    BOOST_REQUIRE_EQUAL(c.m_results.size(), 2u);
+    BOOST_CHECK_EQUAL(c.m_results[1].code, 500);
+    BOOST_CHECK(c.m_closed);
+    BOOST_CHECK_EQUAL(closes, 1);
+}
+
+// A client that disconnects while its request runs. The close package
+// finishes first; the session must still be released when the request
+// does, or connect-total would refuse the next connection.
+struct DisconnectThenConnect
+{
+    DisconnectThenConnect(PipelinedClient *c1, PipelinedClient *c2) :
+        m_c1(c1), m_c2(c2) {}
+    void operator()()
+    {
+        boost::this_thread::sleep(boost::posix_time::milliseconds(300));
+        m_c1->run("GET /x HTTP/1.1\r\nHost: a\r\n\r\n", 0, false, 100);
+        boost::this_thread::sleep(boost::posix_time::milliseconds(600));
+        m_c2->run("GET /y HTTP/1.1\r\nHost: a\r\n\r\n", 1, false);
+    }
+    PipelinedClient *m_c1;
+    PipelinedClient *m_c2;
+};
+
+BOOST_AUTO_TEST_CASE(test_filter_frontend_net_disconnect_running)
+{
+    PipelinedClient c1("unix:socket_fn");
+    PipelinedClient c2("unix:socket_fn");
+    int closes = run_frontend(
+        "<filter><port>unix:socket_fn</port>"
+        "<connect-total>1</connect-total></filter>",
+        DisconnectThenConnect(&c1, &c2));
+    BOOST_REQUIRE_EQUAL(c2.m_results.size(), 1u);
+    BOOST_CHECK(has(c2.m_results[0].body, "slow /y"));
+    BOOST_CHECK_EQUAL(closes, 2);
 }
 #endif
 
