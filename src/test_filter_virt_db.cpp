@@ -330,7 +330,9 @@ struct OneSetChain {
             "<filter type=\"virt_db\""
             " xmlns=\"http://indexdata.com/metaproxy\">"
             "<max-backends>3</max-backends>"
-            "<virtual><database>*</database><target>t</target></virtual>"
+            "<virtual><database>db*</database><target>t</target></virtual>"
+            "<virtual><database>other*</database><target>t</target>"
+            "</virtual>"
             "</filter>";
         xmlDocPtr doc = xmlParseMemory(conf, strlen(conf));
         BOOST_REQUIRE(doc);
@@ -349,11 +351,14 @@ struct OneSetChain {
         pack.session().close();
         pack.router(router).move();
     }
+    // Sends apdu; the response lives until the next send.
     Z_GDU *send(Z_APDU *apdu) {
-        pack.session() = session;
-        pack.request() = apdu;
-        pack.router(router).move();
-        return pack.response().get();
+        mp::Package p;
+        p.session() = session;
+        p.request() = apdu;
+        p.router(router).move();
+        response = p.response();
+        return response.get();
     }
     // Searches term in db into result set name; true if it worked.
     bool search(const char *db, const char *term, const char *name) {
@@ -393,7 +398,7 @@ struct OneSetChain {
         return std::string((const char *) oct->buf, oct->len);
     }
     int open() { return backend.inits - backend.closes; }
-    mp::Package pack;
+    yazpp_1::GDU response;
 };
 
 // Without named result sets each result set needs a backend session
@@ -447,6 +452,45 @@ BOOST_AUTO_TEST_CASE( test_filter_virt_db_replace_set )
     BOOST_CHECK_EQUAL(c.present("s1"), "<t>a</t>");
     BOOST_CHECK_EQUAL(c.present("s2"), "<t>c</t>");
     BOOST_CHECK_EQUAL(c.backend.inits, 2);
+
+    // also when the set is replaced with one on other databases
+    OneSetChain d;
+    BOOST_CHECK(d.search("dbA", "a", "s1"));
+    BOOST_CHECK(d.search("dbB", "b", "s2"));
+    BOOST_CHECK(d.search("dbA", "c", "s2"));
+    BOOST_CHECK_EQUAL(d.present("s1"), "<t>a</t>");
+    BOOST_CHECK_EQUAL(d.present("s2"), "<t>c</t>");
+    BOOST_CHECK_EQUAL(d.backend.inits, 3);
+}
+
+// A present uses the backend of its set too: the set least recently
+// searched or presented goes first.
+BOOST_AUTO_TEST_CASE( test_filter_virt_db_present_use )
+{
+    OneSetChain c;
+    BOOST_CHECK(c.search("db", "a", "s1"));
+    BOOST_CHECK(c.search("db", "b", "s2"));
+    BOOST_CHECK(c.search("db", "c", "s3"));
+    BOOST_CHECK_EQUAL(c.present("s1"), "<t>a</t>");
+    BOOST_CHECK(c.search("db", "d", "s4"));
+    BOOST_CHECK_EQUAL(c.present("s1"), "<t>a</t>");
+    BOOST_CHECK_EQUAL(c.present("s2"), "gone");
+    BOOST_CHECK_EQUAL(c.present("s3"), "<t>c</t>");
+    BOOST_CHECK_EQUAL(c.present("s4"), "<t>d</t>");
+}
+
+// A search that cannot be served closes no backend.
+BOOST_AUTO_TEST_CASE( test_filter_virt_db_bad_database_at_limit )
+{
+    OneSetChain c;
+    BOOST_CHECK(c.search("db", "a", "s1"));
+    BOOST_CHECK(c.search("other", "b", "s2"));
+    BOOST_CHECK(c.search("db1", "c", "s3"));
+    BOOST_CHECK(!c.search("nosuch", "d", "s4"));
+    BOOST_CHECK_EQUAL(c.backend.closes, 0);
+    BOOST_CHECK_EQUAL(c.present("s1"), "<t>a</t>");
+    BOOST_CHECK_EQUAL(c.present("s2"), "<t>b</t>");
+    BOOST_CHECK_EQUAL(c.present("s3"), "<t>c</t>");
 }
 
 /*

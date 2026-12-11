@@ -99,6 +99,11 @@ namespace metaproxy_1 {
             BackendPtr init_backend(std::list<std::string> database,
                                     Package &package,
                                     int &error_code, std::string &addinfo);
+            BackendPtr init_created_backend(BackendPtr b,
+                                            std::list<std::string> databases,
+                                            Package &package,
+                                            int &error_code,
+                                            std::string &addinfo);
             BackendPtr new_backend(std::list<std::string> databases,
                                    Package &package,
                                    int &error_code, std::string &addinfo);
@@ -188,6 +193,14 @@ yf::VirtualDB::BackendPtr yf::VirtualDB::Frontend::init_backend(
                                                  addinfo);
     if (!b)
         return b;
+    return init_created_backend(b, databases, package, error_code, addinfo);
+}
+
+// Inits the backend session of b, made by create_backend_from_databases.
+yf::VirtualDB::BackendPtr yf::VirtualDB::Frontend::init_created_backend(
+    BackendPtr b, std::list<std::string> databases, mp::Package &package,
+    int &error_code, std::string &addinfo)
+{
     Package init_package(b->m_backend_session, package.origin());
     init_package.copy_filter(package);
 
@@ -302,11 +315,16 @@ void yf::VirtualDB::Frontend::close_backend(mp::Package &package,
 // would otherwise be created. With max-backends reached, that is the
 // least recently used backend for the same databases. Failing that,
 // the least recently used backend is closed and a new one made, so a
-// client cannot make an unbounded number of backend sessions.
+// client cannot make an unbounded number of backend sessions. A
+// request for databases that cannot be served closes nothing.
 yf::VirtualDB::BackendPtr yf::VirtualDB::Frontend::new_backend(
     std::list<std::string> databases, mp::Package &package,
     int &error_code, std::string &addinfo)
 {
+    BackendPtr b = create_backend_from_databases(databases, error_code,
+                                                 addinfo);
+    if (!b)
+        return b;
     if (m_backend_list.size() >= m_p->m_max_backends)
     {
         std::list<BackendPtr>::const_iterator it = m_backend_list.begin();
@@ -315,7 +333,7 @@ yf::VirtualDB::BackendPtr yf::VirtualDB::Frontend::new_backend(
                 return *it;
         close_backend(package, m_backend_list.front());
     }
-    return init_backend(databases, package, error_code, addinfo);
+    return init_created_backend(b, databases, package, error_code, addinfo);
 }
 
 void yf::VirtualDB::Frontend::search(mp::Package &package, Z_APDU *apdu_req)
@@ -357,15 +375,14 @@ void yf::VirtualDB::Frontend::search(mp::Package &package, Z_APDU *apdu_req)
         mp::util::match(sets_it->second.m_backend->m_frontend_databases,
                         databases))
         b = sets_it->second.m_backend;
-    // pick up any existing database with named result sets ..
-    // or one if we are overriding it
+    // pick up any existing database with named result sets
     std::list<BackendPtr>::const_iterator map_it;
     map_it = m_backend_list.begin();
     for (; !b && map_it != m_backend_list.end(); map_it++)
     {
         BackendPtr tmp = *map_it;
         if (mp::util::match(tmp->m_frontend_databases, databases) &&
-            (tmp->m_named_result_sets || override_set))
+            tmp->m_named_result_sets)
         {
             b = *map_it;
         }
@@ -665,6 +682,7 @@ void yf::VirtualDB::Frontend::present(mp::Package &package, Z_APDU *apdu_req)
         package.response() = apdu;
         return;
     }
+    use_backend(sets_it->second.m_backend);
     Session *id =
         new mp::Session(sets_it->second.m_backend->m_backend_session);
 
