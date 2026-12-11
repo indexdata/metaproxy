@@ -426,8 +426,10 @@ void yf::FrontendNet::ZAssocChild::report(Z_HTTP_Request *hreq)
 
 void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
 {
-    m_no_requests++;
-
+    // Requests of this session may still be in the thread pool, and
+    // their ThreadPoolPackage refers to this object. Never delete this
+    // here: a request that is not queued is answered or closed in place
+    // and close() lets failNotify delete us when they are all done.
     mp::Package *p = new mp::Package(m_session, m_origin);
 
     if (z_pdu && z_pdu->which == Z_GDU_HTTP_Request)
@@ -443,7 +445,6 @@ void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
         {
             report(hreq);
             delete p;
-            delete this;
             return;
         }
     }
@@ -485,12 +486,13 @@ void yf::FrontendNet::ZAssocChild::recv_GDU(Z_GDU *z_pdu, int len)
                 int len;
                 send_GDU(gdu_res, &len);
                 delete p;
-                delete this;
+                close();
                 return;
             }
         }
         m_limit_http_req.add_connect(peername.c_str());
     }
+    m_no_requests++;
     ThreadPoolPackage *tp = new ThreadPoolPackage(p, this, m_p);
     m_thread_pool_observer->put(tp);
 }
