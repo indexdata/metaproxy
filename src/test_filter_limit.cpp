@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <metaproxy/util.hpp>
 #include <metaproxy/router_chain.hpp>
 #include <metaproxy/package.hpp>
+#include <yaz/oid_db.h>
 
 #include <boost/thread/thread.hpp>
 #include <boost/thread/mutex.hpp>
@@ -36,17 +37,21 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 using namespace boost::unit_test;
 namespace mp = metaproxy_1;
 
-// Backend: records the numbers of records asked for. With hold set,
-// a search waits until released.
+// Backend: records the numbers of records asked for and the element
+// set of a present. A search finds hits records. With hold set, a
+// search waits until released.
 class FilterBackend: public mp::filter::Base {
     mutable boost::mutex m_mutex;
     mutable boost::condition m_cond;
     mutable bool m_entered, m_released;
 public:
     mutable Odr_int small, medium, present;
+    mutable std::string present_esn;
+    Odr_int hits;
     bool hold;
     FilterBackend() : m_entered(false), m_released(false),
-                      small(0), medium(0), present(0), hold(false) {}
+                      small(0), medium(0), present(0), hits(10),
+                      hold(false) {}
     void process(mp::Package &package) const {
         Z_GDU *gdu = package.request().get();
         if (!gdu || gdu->which != Z_GDU_Z3950)
@@ -65,12 +70,43 @@ public:
                 while (!m_released)
                     m_cond.wait(lock);
             }
-            package.response() = odr.create_searchResponse(apdu, 0, 0);
+            Z_APDU *res = odr.create_searchResponse(apdu, 0, 0);
+            *res->u.searchResponse->resultCount = hits;
+            package.response() = res;
         }
         else if (apdu->which == Z_APDU_presentRequest)
         {
-            present = *apdu->u.presentRequest->numberOfRecordsRequested;
-            package.response() = odr.create_presentResponse(apdu, 0, 0);
+            Z_PresentRequest *pr = apdu->u.presentRequest;
+            present = *pr->numberOfRecordsRequested;
+            present_esn = "";
+            if (pr->recordComposition &&
+                pr->recordComposition->which == Z_RecordComp_simple &&
+                pr->recordComposition->u.simple->which ==
+                Z_ElementSetNames_generic)
+                present_esn = pr->recordComposition->u.simple->u.generic;
+            Z_APDU *res = odr.create_presentResponse(apdu, 0, 0);
+            int n = (int) present;
+            Z_Records *recs = (Z_Records *) odr_malloc(odr, sizeof(*recs));
+            recs->which = Z_Records_DBOSD;
+            Z_NamePlusRecordList *l = (Z_NamePlusRecordList *)
+                odr_malloc(odr, sizeof(*l));
+            recs->u.databaseOrSurDiagnostics = l;
+            l->num_records = n;
+            l->records = (Z_NamePlusRecord **)
+                odr_malloc(odr, sizeof(*l->records) * (n + 1));
+            for (int i = 0; i < n; i++)
+            {
+                l->records[i] = (Z_NamePlusRecord *)
+                    odr_malloc(odr, sizeof(Z_NamePlusRecord));
+                l->records[i]->databaseName = 0;
+                l->records[i]->which = Z_NamePlusRecord_databaseRecord;
+                l->records[i]->u.databaseRecord =
+                    z_ext_record_oid(odr, yaz_oid_recsyn_xml, "<r/>", 4);
+            }
+            res->u.presentResponse->records = recs;
+            *res->u.presentResponse->numberOfRecordsReturned = n;
+            *res->u.presentResponse->nextResultSetPosition = n + 1;
+            package.response() = res;
         }
     }
     void wait_entered() {
@@ -100,6 +136,37 @@ static void send(mp::RouterChain &router, mp::Session &session, Z_APDU *apdu)
     pack.session() = session;
     pack.request() = apdu;
     pack.router(router).move();
+}
+
+// Sends a search; returns the number of records in the response, and
+// its present status in status.
+static int search_records(mp::RouterChain &router, mp::Session &session,
+                          Z_APDU *apdu, Odr_int &status)
+{
+    mp::Package pack;
+    pack.session() = session;
+    pack.request() = apdu;
+    pack.router(router).move();
+    Z_GDU *gdu = pack.response().get();
+    BOOST_REQUIRE(gdu && gdu->which == Z_GDU_Z3950 &&
+                  gdu->u.z3950->which == Z_APDU_searchResponse);
+    Z_SearchResponse *res = gdu->u.z3950->u.searchResponse;
+    status = res->presentStatus ? *res->presentStatus : -1;
+    if (!res->records)
+        return 0;
+    BOOST_REQUIRE_EQUAL(res->records->which, Z_Records_DBOSD);
+    BOOST_CHECK_EQUAL(*res->numberOfRecordsReturned,
+                      res->records->u.databaseOrSurDiagnostics->num_records);
+    return res->records->u.databaseOrSurDiagnostics->num_records;
+}
+
+static Z_ElementSetNames *esn(mp::odr &odr, const char *name)
+{
+    Z_ElementSetNames *e = (Z_ElementSetNames *)
+        odr_malloc(odr, sizeof(*e));
+    e->which = Z_ElementSetNames_generic;
+    e->u.generic = odr_strdup(odr, name);
+    return e;
 }
 
 static Z_APDU *search_request(mp::odr &odr, Odr_int small, Odr_int medium)
@@ -136,12 +203,11 @@ BOOST_AUTO_TEST_CASE( test_filter_limit_retrieve )
     mp::Session session;
     mp::odr odr;
 
-    send(router, session, search_request(odr, 100, 100));
-    BOOST_CHECK_EQUAL(backend.small, 5);
-    BOOST_CHECK_EQUAL(backend.medium, 5);
+    // within the limit: the search goes as it is
     send(router, session, search_request(odr, 3, 0));
     BOOST_CHECK_EQUAL(backend.small, 3);
     BOOST_CHECK_EQUAL(backend.medium, 0);
+    BOOST_CHECK_EQUAL(backend.present, 0);
 
     Z_APDU *apdu = zget_APDU(odr, Z_APDU_presentRequest);
     *apdu->u.presentRequest->numberOfRecordsRequested = 100;
@@ -151,6 +217,64 @@ BOOST_AUTO_TEST_CASE( test_filter_limit_retrieve )
     *apdu->u.presentRequest->numberOfRecordsRequested = 2;
     send(router, session, apdu);
     BOOST_CHECK_EQUAL(backend.present, 2);
+
+    close_session(router, session);
+}
+
+// A search that could piggyback more than retrieve records goes to the
+// backend without piggyback; limit then presents at most retrieve
+// records with the element set of the set size the client chose.
+BOOST_AUTO_TEST_CASE( test_filter_limit_retrieve_piggyback )
+{
+    mp::RouterChain router;
+    mp::filter::Limit limit;
+    FilterBackend backend;
+    configure(limit, "<filter type=\"limit\"><limit retrieve=\"5\"/></filter>");
+    router.append(limit);
+    router.append(backend);
+    mp::Session session;
+    mp::odr odr;
+    Odr_int status;
+
+    // small set: 10 hits, all of which the client asked for
+    Z_APDU *apdu = search_request(odr, 100, 100);
+    apdu->u.searchRequest->smallSetElementSetNames = esn(odr, "S");
+    apdu->u.searchRequest->mediumSetElementSetNames = esn(odr, "M");
+    BOOST_CHECK_EQUAL(search_records(router, session, apdu, status), 5);
+    BOOST_CHECK_EQUAL(status, Z_PresentStatus_partial_1);
+    BOOST_CHECK_EQUAL(backend.small, 0);
+    BOOST_CHECK_EQUAL(backend.medium, 0);
+    BOOST_CHECK_EQUAL(backend.present, 5);
+    BOOST_CHECK_EQUAL(backend.present_esn, "S");
+    // the request is as the client sent it
+    BOOST_CHECK_EQUAL(*apdu->u.searchRequest->smallSetUpperBound, 100);
+    BOOST_CHECK_EQUAL(*apdu->u.searchRequest->mediumSetPresentNumber, 100);
+
+    // medium set: 200 hits, 100 asked for
+    backend.hits = 200;
+    backend.present = 0;
+    apdu = search_request(odr, 100, 100);
+    apdu->u.searchRequest->smallSetElementSetNames = esn(odr, "S");
+    apdu->u.searchRequest->mediumSetElementSetNames = esn(odr, "M");
+    BOOST_CHECK_EQUAL(search_records(router, session, apdu, status), 5);
+    BOOST_CHECK_EQUAL(status, Z_PresentStatus_partial_1);
+    BOOST_CHECK_EQUAL(backend.present, 5);
+    BOOST_CHECK_EQUAL(backend.present_esn, "M");
+
+    // medium set within the limit: all asked for, status as given
+    backend.hits = 200;
+    apdu = search_request(odr, 100, 4);
+    apdu->u.searchRequest->mediumSetElementSetNames = esn(odr, "M");
+    BOOST_CHECK_EQUAL(search_records(router, session, apdu, status), 4);
+    BOOST_CHECK_EQUAL(status, Z_PresentStatus_success);
+    BOOST_CHECK_EQUAL(backend.present, 4);
+
+    // large set: no records
+    backend.hits = 2000;
+    backend.present = 0;
+    apdu = search_request(odr, 100, 100);
+    BOOST_CHECK_EQUAL(search_records(router, session, apdu, status), 0);
+    BOOST_CHECK_EQUAL(backend.present, 0);
 
     close_session(router, session);
 }
