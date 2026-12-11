@@ -26,6 +26,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <metaproxy/router_chain.hpp>
 #include <metaproxy/package.hpp>
 
+#include <yaz/pquery.h>
+#include <libxml/parser.h>
+#include <string.h>
+
 #define BOOST_TEST_MAIN
 #define BOOST_TEST_DYN_LINK
 #include <boost/test/unit_test.hpp>
@@ -124,6 +128,31 @@ public:
     void configure(const xmlNode* ptr, bool test_only, const char *path) {};
 };
 
+// Answers a search with an empty multipleNonSurDiagnostics list, which
+// is valid on the wire.
+class FilterEmptyDiagnostics: public mp::filter::Base {
+public:
+    void process(mp::Package & package) const {
+        Z_GDU *gdu = package.request().get();
+        if (!gdu || gdu->which != Z_GDU_Z3950 ||
+            gdu->u.z3950->which != Z_APDU_searchRequest)
+            return;
+        mp::odr odr;
+        Z_APDU *res = odr.create_searchResponse(gdu->u.z3950, 0, 0);
+        Z_Records *recs = (Z_Records *) odr_malloc(odr, sizeof(*recs));
+        recs->which = Z_Records_multipleNSD;
+        recs->u.multipleNonSurDiagnostics = (Z_DiagRecs *)
+            odr_malloc(odr, sizeof(Z_DiagRecs));
+        recs->u.multipleNonSurDiagnostics->num_diagRecs = 0;
+        recs->u.multipleNonSurDiagnostics->diagRecs = (Z_DiagRec **)
+            odr_malloc(odr, sizeof(Z_DiagRec *));
+        res->u.searchResponse->records = recs;
+        *res->u.searchResponse->searchStatus = 0;
+        package.response() = res;
+    };
+    void configure(const xmlNode* ptr, bool test_only, const char *path) {};
+};
+
 // Sends apdu through a log filter, with one-line logging to a file,
 // and returns what was logged. The filter keeps its files open for
 // good, so each call uses a file of its own.
@@ -200,6 +229,42 @@ BOOST_AUTO_TEST_CASE( test_filter_log_no_response )
     char expect[40];
     sprintf(expect, " REQ=%d RES=?", Z_APDU_initResponse);
     BOOST_CHECK_MESSAGE(logged.find(expect) != std::string::npos, logged);
+}
+
+// The one-line log of a search response with no diagnostics in its
+// diagnostic list.
+BOOST_AUTO_TEST_CASE( test_filter_log_empty_diagnostics )
+{
+    mp::RouterChain router;
+    mp::filter::Log lf;
+    const char *conf = "<filter><category line=\"true\"/></filter>";
+    xmlDoc *doc = xmlParseMemory(conf, strlen(conf));
+    BOOST_REQUIRE(doc);
+    lf.configure(xmlDocGetRootElement(doc), true, 0);
+    xmlFreeDoc(doc);
+    FilterEmptyDiagnostics bf;
+    router.append(lf);
+    router.append(bf);
+
+    mp::Package pack;
+    mp::odr odr;
+    Z_APDU *apdu = zget_APDU(odr, Z_APDU_searchRequest);
+    Z_SearchRequest *req = apdu->u.searchRequest;
+    static char db[] = "Default";
+    static char *dbs[] = { db };
+    req->num_databaseNames = 1;
+    req->databaseNames = dbs;
+    req->query = (Z_Query *) odr_malloc(odr, sizeof(Z_Query));
+    req->query->which = Z_Query_type_1;
+    YAZ_PQF_Parser pqf = yaz_pqf_create();
+    req->query->u.type_1 = yaz_pqf_parse(pqf, odr, "x");
+    yaz_pqf_destroy(pqf);
+    pack.request() = apdu;
+    pack.router(router).move();
+
+    Z_GDU *gdu = pack.response().get();
+    BOOST_REQUIRE(gdu && gdu->which == Z_GDU_Z3950);
+    BOOST_CHECK_EQUAL(gdu->u.z3950->which, Z_APDU_searchResponse);
 }
 
 /*
