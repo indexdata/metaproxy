@@ -110,6 +110,7 @@ check_PROGRAMS = \
 	test_filter_factory \
 	test_filter_frontend_net \
 	test_filter_http_file \
+	test_filter_limit \
 	test_filter_log \
 	test_filter_multi \
 	test_filter_present_chunk \
@@ -142,6 +143,7 @@ test_filter_bounce_SOURCES = test_filter_bounce.cpp
 test_filter_factory_SOURCES = test_filter_factory.cpp
 test_filter_frontend_net_SOURCES = test_filter_frontend_net.cpp
 test_filter_http_file_SOURCES = test_filter_http_file.cpp
+test_filter_limit_SOURCES = test_filter_limit.cpp
 test_filter_log_SOURCES = test_filter_log.cpp
 test_filter_multi_SOURCES = test_filter_multi.cpp
 test_filter_present_chunk_SOURCES = test_filter_present_chunk.cpp
