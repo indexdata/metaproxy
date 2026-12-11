@@ -6,6 +6,10 @@ MAINTAINERCLEANFILES = Makefile.in config.in config.hpp
 
 DISTCLEANFILES = metaproxy-config
 
+# made by test_filter_http_file
+clean-local:
+	-rm -rf http_file_test
+
 AM_CXXFLAGS = $(BOOST_CPPFLAGS)
 
 AM_CPPFLAGS = -I$(top_srcdir)/include $(USEMARCONINC)

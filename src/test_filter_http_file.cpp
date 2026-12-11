@@ -28,6 +28,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #ifdef _WIN32
 #include <direct.h>
 #define mkdir(d, m) _mkdir(d)
+#define rmdir(d) _rmdir(d)
+#else
+#include <unistd.h>
 #endif
 #include <libxml/parser.h>
 
@@ -38,10 +41,16 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 using namespace boost::unit_test;
 namespace mp = metaproxy_1;
 
+// Used by a global fixture, outside any test case, so no BOOST_ checks:
+// if a file is missing, the tests that need it fail.
 static void write_file(const char *fname, const char *content)
 {
     FILE *f = fopen(fname, "wb");
-    BOOST_REQUIRE(f);
+    if (!f)
+    {
+        perror(fname);
+        return;
+    }
     fputs(content, f);
     fclose(f);
 }
@@ -49,15 +58,30 @@ static void write_file(const char *fname, const char *content)
 // http_file_test/root/a.txt         served by both areas
 // http_file_test/root-private/s.txt  a sibling of the document root
 // http_file_test/secret.txt          outside the document root
-static void make_tree()
+// The tree exists while the tests run; clean-local in Makefile.am
+// removes it if a test run ends early.
+struct Tree
 {
-    mkdir("http_file_test", 0755);
-    mkdir("http_file_test/root", 0755);
-    mkdir("http_file_test/root-private", 0755);
-    write_file("http_file_test/root/a.txt", "PUBLIC");
-    write_file("http_file_test/root-private/s.txt", "SECRET");
-    write_file("http_file_test/secret.txt", "SECRET");
-}
+    Tree()
+    {
+        mkdir("http_file_test", 0755);
+        mkdir("http_file_test/root", 0755);
+        mkdir("http_file_test/root-private", 0755);
+        write_file("http_file_test/root/a.txt", "PUBLIC");
+        write_file("http_file_test/root-private/s.txt", "SECRET");
+        write_file("http_file_test/secret.txt", "SECRET");
+    }
+    ~Tree()
+    {
+        remove("http_file_test/root/a.txt");
+        remove("http_file_test/root-private/s.txt");
+        remove("http_file_test/secret.txt");
+        rmdir("http_file_test/root");
+        rmdir("http_file_test/root-private");
+        rmdir("http_file_test");
+    }
+};
+BOOST_GLOBAL_FIXTURE(Tree);
 
 // Returns the body of a 200 response to GET path, or "" if there is no
 // such response.
@@ -97,7 +121,6 @@ static std::string get(const char *path)
 
 BOOST_AUTO_TEST_CASE( test_filter_http_file_serve )
 {
-    make_tree();
     BOOST_CHECK_EQUAL(get("/etc/a.txt"), "PUBLIC");
     BOOST_CHECK_EQUAL(get("/res/a.txt"), "PUBLIC");
     BOOST_CHECK_EQUAL(get("/etc/a.txt?x=1"), "PUBLIC");
@@ -106,7 +129,6 @@ BOOST_AUTO_TEST_CASE( test_filter_http_file_serve )
 // A prefix matches only whole path segments.
 BOOST_AUTO_TEST_CASE( test_filter_http_file_prefix_segment )
 {
-    make_tree();
     // root/. + ./secret.txt would be root/../secret.txt
     BOOST_CHECK_EQUAL(get("/etc./secret.txt"), "");
     BOOST_CHECK_EQUAL(get("/etc%2e/secret.txt"), "");
@@ -116,7 +138,6 @@ BOOST_AUTO_TEST_CASE( test_filter_http_file_prefix_segment )
 
 BOOST_AUTO_TEST_CASE( test_filter_http_file_dotdot )
 {
-    make_tree();
     BOOST_CHECK_EQUAL(get("/etc/../secret.txt"), "");
     BOOST_CHECK_EQUAL(get("/etc/%2e%2e/secret.txt"), "");
 }
