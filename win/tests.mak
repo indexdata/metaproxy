@@ -10,6 +10,7 @@ TEST_PROGRAMS = \
     $(BINDIR)\test_filter_auth_simple.exe \
     $(BINDIR)\test_filter_backend_test.exe \
     $(BINDIR)\test_filter_bounce.exe \
+    $(BINDIR)\test_filter_cql_rpn.exe \
     $(BINDIR)\test_filter_factory.exe \
     $(BINDIR)\test_filter_frontend_net.exe \
     $(BINDIR)\test_filter_http_file.exe \

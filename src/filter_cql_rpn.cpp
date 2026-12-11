@@ -154,7 +154,7 @@ void yf::CQLtoRPN::Impl::process(mp::Package &package)
         {
             char *addinfo = 0;
             mp::odr odr;
-            WRBUF cql = wrbuf_alloc();
+            mp::wrbuf cql;
 
             int r = m_cql2rpn.rpn2cql_transform(sr->query->u.type_1, cql,
                                                 odr, &addinfo);
@@ -174,14 +174,13 @@ void yf::CQLtoRPN::Impl::process(mp::Package &package)
                 ext->indirect_reference = 0;
                 ext->descriptor = 0;
                 ext->which = Z_External_CQL;
-                ext->u.cql = odr_strdup(odr, wrbuf_cstr(cql));
+                ext->u.cql = odr_strdup(odr, cql.c_str());
 
                 sr->query->which = Z_Query_type_104;
                 sr->query->u.type_104 = ext;
 
                 package.request() = gdu;
             }
-            wrbuf_destroy(cql);
         }
         if (!reverse && sr->query && sr->query->which == Z_Query_type_104 &&
             sr->query->u.type_104->which == Z_External_CQL)
