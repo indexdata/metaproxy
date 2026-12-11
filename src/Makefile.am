@@ -10,6 +10,9 @@ DISTCLEANFILES = metaproxy-config
 clean-local:
 	-rm -rf http_file_test
 
+# made by test_filter_log
+CLEANFILES = test_filter_log_*.log
+
 AM_CXXFLAGS = $(BOOST_CPPFLAGS)
 
 AM_CPPFLAGS = -I$(top_srcdir)/include $(USEMARCONINC)
