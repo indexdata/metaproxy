@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <metaproxy/router_chain.hpp>
 #include <metaproxy/package.hpp>
 
+#include <stdio.h>
 #include <string.h>
 #include <yaz/oid_db.h>
 #include <libxml/parser.h>
@@ -69,7 +70,9 @@ public:
             odr_malloc(odr, sizeof(Z_NamePlusRecord *) * (n + 1));
         for (int i = 0; i < n; i++)
         {
-            const char *xml = "<r>x</r>";
+            // The record names its position
+            char xml[40];
+            sprintf(xml, "<r>p%d</r>", (int) start + i);
             Z_NamePlusRecord *npr = (Z_NamePlusRecord *)
                 odr_malloc(odr, sizeof(*npr));
             Z_External *ext = (Z_External *) odr_malloc(odr, sizeof(*ext));
@@ -124,9 +127,20 @@ static int chunk_present(PresentBackend &backend, Odr_int start,
     if (!pr->records || pr->records->which != Z_Records_DBOSD)
         return -1;
     Z_NamePlusRecordList *l = pr->records->u.databaseOrSurDiagnostics;
+    // The records must be in order, each with its own data, after the
+    // list has grown.
     for (int i = 0; i < l->num_records; i++)
-        BOOST_CHECK(l->records[i] &&
-                    l->records[i]->which == Z_NamePlusRecord_databaseRecord);
+    {
+        Z_NamePlusRecord *npr = l->records[i];
+        BOOST_REQUIRE(npr &&
+                      npr->which == Z_NamePlusRecord_databaseRecord &&
+                      npr->u.databaseRecord->which == Z_External_octet);
+        Odr_oct *oct = npr->u.databaseRecord->u.octet_aligned;
+        char expect[40];
+        sprintf(expect, "<r>p%d</r>", (int) start + i);
+        BOOST_CHECK_EQUAL(std::string((const char *) oct->buf, oct->len),
+                          expect);
+    }
     BOOST_CHECK_EQUAL(*pr->numberOfRecordsReturned, l->num_records);
     return l->num_records;
 }
