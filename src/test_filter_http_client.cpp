@@ -118,10 +118,11 @@ struct RunServer {
     void operator() () { (*s)(); }
 };
 
-// Sends GET url, with X-Metaproxy-Proxy: proxy, through http_client
-// configured with conf; returns the response code and body.
+// Sends GET url, with copies of the header X-Metaproxy-Proxy: proxy,
+// through http_client configured with conf; returns the response code
+// and body.
 static std::string get(const char *conf, const std::string &url,
-                       const std::string &proxy)
+                       const std::string &proxy, int copies = 1)
 {
     mp::RouterChain router;
     mp::filter::HTTPClient client;
@@ -137,8 +138,9 @@ static std::string get(const char *conf, const std::string &url,
     hreq->method = odr_strdup(odr, "GET");
     // a proxy request has the full URL as path
     hreq->path = odr_strdup(odr, url.c_str());
-    z_HTTP_header_set(odr, &hreq->headers, "X-Metaproxy-Proxy",
-                      proxy.c_str());
+    for (int i = 0; i < copies; i++)
+        z_HTTP_header_add(odr, &hreq->headers, "X-Metaproxy-Proxy",
+                          proxy.c_str());
     mp::Package pack;
     pack.request() = gdu;
     pack.router(router).move();
@@ -155,8 +157,9 @@ static std::string get(const char *conf, const std::string &url,
 // Nothing listens on port 1 of 127.0.0.1.
 #define REFUSED "127.0.0.1:1"
 
-// By default the header is ignored, and not passed on: the request
-// goes to the server, not to the proxy that the header names.
+// By default the header is ignored, and not passed on, even if it is
+// there twice: the request goes to the server, not to the proxy that
+// the header names.
 BOOST_AUTO_TEST_CASE( test_filter_http_client_proxy_header_ignored )
 {
     OneShotServer server;
@@ -165,7 +168,7 @@ BOOST_AUTO_TEST_CASE( test_filter_http_client_proxy_header_ignored )
     boost::thread t(run);
     char url[100];
     sprintf(url, "http://127.0.0.1:%d/x", server.port());
-    BOOST_CHECK_EQUAL(get("<filter type=\"http_client\"/>", url, REFUSED),
+    BOOST_CHECK_EQUAL(get("<filter type=\"http_client\"/>", url, REFUSED, 2),
                       "200 /x");
     t.join();
 }

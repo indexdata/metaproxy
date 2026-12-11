@@ -90,6 +90,9 @@ void yf::HTTPClient::Rep::proxy(mp::Package &package)
         // configured proxy.
         const char *http_proxy =
             z_HTTP_header_remove(&hreq->headers, "X-Metaproxy-Proxy");
+        // z_HTTP_header_remove removes one; there may be more
+        while (z_HTTP_header_remove(&hreq->headers, "X-Metaproxy-Proxy"))
+            ;
 
         if (!http_proxy || !proxy_header)
             http_proxy = proxy_host.c_str();
