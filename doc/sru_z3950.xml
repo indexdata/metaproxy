@@ -75,7 +75,12 @@
 	<term>x-target</term>
 	<listitem>
 	  <para>
-	    Specifies backend Z39.50 target.
+	    Specifies backend Z39.50 target. As this lets the client make
+	    metaproxy connect to any host and port, it is honored only if
+	    the configuration has
+	    <literal>&lt;allow-x-target&gt;true&lt;/allow-x-target&gt;</literal>.
+	    Otherwise a searchRetrieve request with it fails with SRU
+	    diagnostic 8 (unsupported parameter).
 	  </para>
 	</listitem>
       </varlistentry>
@@ -84,7 +89,9 @@
 	<listitem>
 	  <para>
 	    Specifies maximum number of sockets to use for a Z39.50 backend
-	    client (for one given target host/db).
+	    client (for one given target host/db). It can only lower
+	    the <literal>max-sockets</literal> of the
+	    <literal>z3950_client</literal> filter, not raise it.
 	  </para>
 	</listitem>
       </varlistentry>

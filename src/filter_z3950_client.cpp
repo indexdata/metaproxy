@@ -334,9 +334,12 @@ yf::Z3950Client::Assoc *yf::Z3950Client::Rep::get_assoc(Package &package)
 
     Z_GDU *gdu = package.request().get();
 
-    int max_sockets = package.origin().get_max_sockets();
-    if (max_sockets == 0)
-        max_sockets = m_max_sockets;
+    // The origin may ask for fewer sockets than configured, never
+    // more: sru_z3950 sets it from a parameter of the client.
+    int max_sockets = m_max_sockets;
+    int origin_max = package.origin().get_max_sockets();
+    if (origin_max > 0 && (max_sockets == 0 || origin_max < max_sockets))
+        max_sockets = origin_max;
 
     it = m_clients.find(package.session());
     if (it != m_clients.end())
