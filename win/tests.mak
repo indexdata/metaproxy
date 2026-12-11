@@ -19,6 +19,7 @@ TEST_PROGRAMS = \
     $(BINDIR)\test_filter_query_rewrite.exe \
     $(BINDIR)\test_filter_record_transform.exe \
     $(BINDIR)\test_filter_rewrite.exe \
+    $(BINDIR)\test_filter_session_shared.exe \
     $(BINDIR)\test_filter_sort.exe \
     $(BINDIR)\test_filter_sru_to_z3950.exe \
     $(BINDIR)\test_filter_virt_db.exe \
