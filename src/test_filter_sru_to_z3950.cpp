@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 
 #include <iostream>
 #include <stdexcept>
+#include <stdio.h>
 #include <string.h>
 
 #include <yaz/oid_db.h>
@@ -44,7 +45,7 @@ using namespace mp::util;
 // present is answered as the mode says.
 class PresentBackend : public mp::filter::Base {
 public:
-    enum Mode { Exact, More, None, NotOctet };
+    enum Mode { Exact, More, None, NotOctet, Partial };
     PresentBackend(Mode mode) : m_mode(mode) {}
     void process(mp::Package &package) const
     {
@@ -64,10 +65,13 @@ public:
         else if (apdu->which == Z_APDU_presentRequest)
         {
             int n = (int) *apdu->u.presentRequest->numberOfRecordsRequested;
+            int start = (int) *apdu->u.presentRequest->resultSetStartPoint;
             if (m_mode == More)
                 n += 50;
             else if (m_mode == None)
                 n = 0;
+            else if (m_mode == Partial && n > 2)
+                n = 2;  // part of each batch: sru_z3950 asks again
             Z_APDU *res = odr.create_presentResponse(apdu, 0, 0);
             Z_PresentResponse *pr = res->u.presentResponse;
             Z_Records *recs = (Z_Records *) odr_malloc(odr, sizeof(*recs));
@@ -79,7 +83,9 @@ public:
                 odr_malloc(odr, sizeof(Z_NamePlusRecord *) * (n + 1));
             for (int i = 0; i < n; i++)
             {
-                const char *xml = "<r>x</r>";
+                // The record names its position
+                char xml[40];
+                sprintf(xml, "<r>p%d</r>", start + i);
                 Z_NamePlusRecord *npr = (Z_NamePlusRecord *)
                     odr_malloc(odr, sizeof(*npr));
                 Z_External *ext = (Z_External *) odr_malloc(odr, sizeof(*ext));
@@ -149,12 +155,41 @@ static std::string sru_search(PresentBackend::Mode mode, int max_recs)
     return std::string(hres->content_buf, hres->content_len);
 }
 
+// Checks that the body holds records 1 to n, in order, each with its
+// own position and data.
+static void check_records(const std::string &body, int n)
+{
+    BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), n);
+    size_t pos = 0;
+    for (int i = 1; i <= n; i++)
+    {
+        std::string data = "<r>p" + mp::util::to_string(i) + "</r>";
+        std::string position = "<zs:recordPosition>"
+            + mp::util::to_string(i) + "</zs:recordPosition>";
+        size_t d = body.find(data, pos);
+        BOOST_CHECK_MESSAGE(d != std::string::npos, "record " << i);
+        if (d == std::string::npos)
+            return;
+        size_t p = body.find(position, d);
+        BOOST_CHECK_MESSAGE(p != std::string::npos, "position " << i);
+        if (p == std::string::npos)
+            return;
+        pos = p;
+    }
+}
+
 BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present )
 {
-    std::string body = sru_search(PresentBackend::Exact, 5);
-    BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), 5);
-    BOOST_CHECK_EQUAL(count(body, "&lt;r&gt;x&lt;/r&gt;")
-                      + count(body, "<r>x</r>"), 5);
+    check_records(sru_search(PresentBackend::Exact, 5), 5);
+}
+
+// A backend that returns part of each batch: sru_z3950 presents again
+// for the rest, and the records collected so far must survive the
+// growing of the record array.
+BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present_partial )
+{
+    check_records(sru_search(PresentBackend::Partial, 5), 5);
+    check_records(sru_search(PresentBackend::Partial, 17), 17);
 }
 
 // A backend that returns more records than requested must not make
@@ -162,7 +197,7 @@ BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present )
 BOOST_AUTO_TEST_CASE( test_filter_sru_to_z3950_present_more )
 {
     std::string body = sru_search(PresentBackend::More, 5);
-    BOOST_CHECK_EQUAL(count(body, "<zs:recordPosition>"), 5);
+    check_records(body, 5);
 }
 
 // A backend that returns no records must not make sru_z3950 send the
