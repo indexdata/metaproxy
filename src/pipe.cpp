@@ -118,44 +118,56 @@ Pipe::Pipe(int port_to_use) : m_p(new Rep)
 #endif
     if (port_to_use)
     {
+        // A pair of TCP sockets on the loopback interface. The port is
+        // chosen by the system: a fixed one could be taken, and one
+        // bound to all interfaces let another host connect first and
+        // become the other end of the pipe.
+#ifdef _WIN32
+        int len;
+#else
+        socklen_t len;
+#endif
         // create server socket
         m_p->m_socket = socket(AF_INET, SOCK_STREAM, 0);
         if (m_p->m_socket < 0)
             throw Pipe::Error("could not create socket");
-#ifndef _WIN32
-        unsigned long one = 1;
-        if (setsockopt(m_p->m_socket, SOL_SOCKET, SO_REUSEADDR, (char*)
-                       &one, sizeof(one)) < 0)
-            throw Pipe::Error("setsockopt error");
-#endif
-        // bind server socket
-        struct sockaddr_in add;
-        add.sin_family = AF_INET;
-        add.sin_port = htons(port_to_use);
-        add.sin_addr.s_addr = INADDR_ANY;
-        struct sockaddr *addr = ( struct sockaddr *) &add;
 
-        if (bind(m_p->m_socket, addr, sizeof(struct sockaddr_in)))
+        struct sockaddr_in loopback;
+        memset(&loopback, 0, sizeof(loopback));
+        loopback.sin_family = AF_INET;
+        loopback.sin_port = 0;
+        loopback.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+
+        // bind server socket
+        if (bind(m_p->m_socket, (struct sockaddr *) &loopback,
+                 sizeof(loopback)))
             throw Pipe::Error("could not bind on socket");
+        struct sockaddr_in server_addr;
+        len = sizeof(server_addr);
+        if (getsockname(m_p->m_socket, (struct sockaddr *) &server_addr,
+                        &len))
+            throw Pipe::Error("could not get address of socket");
 
         if (listen(m_p->m_socket, 3) < 0)
             throw Pipe::Error("could not listen on socket");
 
-        // client socket
-        unsigned int tmpadd;
-        tmpadd = (unsigned) inet_addr("127.0.0.1");
-        if (tmpadd)
-            memcpy(&add.sin_addr.s_addr, &tmpadd, sizeof(struct in_addr));
-        else
-            throw Pipe::Error("inet_addr failed");
-
+        // client socket, bound, so that its address is known
         m_p->m_fd[1] = socket(AF_INET, SOCK_STREAM, 0);
         if (m_p->m_fd[1] < 0)
             throw Pipe::Error("could not create socket");
+        if (bind(m_p->m_fd[1], (struct sockaddr *) &loopback,
+                 sizeof(loopback)))
+            throw Pipe::Error("could not bind on socket");
+        struct sockaddr_in client_addr;
+        len = sizeof(client_addr);
+        if (getsockname(m_p->m_fd[1], (struct sockaddr *) &client_addr,
+                        &len))
+            throw Pipe::Error("could not get address of socket");
 
         m_p->nonblock(m_p->m_fd[1]);
 
-        if (connect(m_p->m_fd[1], addr, sizeof(*addr)) < 0)
+        if (connect(m_p->m_fd[1], (struct sockaddr *) &server_addr,
+                    sizeof(server_addr)) < 0)
         {
 #ifdef _WIN32
             if (WSAGetLastError() != WSAEWOULDBLOCK)
@@ -166,16 +178,20 @@ Pipe::Pipe(int port_to_use) : m_p(new Rep)
 #endif
         }
 
-        // server accept
-        struct sockaddr caddr;
-#ifdef _WIN32
-        int caddr_len = sizeof(caddr);
-#else
-        socklen_t caddr_len = sizeof(caddr);
-#endif
-        m_p->m_fd[0] = accept(m_p->m_socket, &caddr, &caddr_len);
-        if (m_p->m_fd[0] < 0)
-            throw Pipe::Error("could not accept on socket");
+        // server accept: only the connection from the client socket
+        while (1)
+        {
+            struct sockaddr_in caddr;
+            len = sizeof(caddr);
+            m_p->m_fd[0] = accept(m_p->m_socket, (struct sockaddr *) &caddr,
+                                  &len);
+            if (m_p->m_fd[0] < 0)
+                throw Pipe::Error("could not accept on socket");
+            if (caddr.sin_port == client_addr.sin_port &&
+                caddr.sin_addr.s_addr == client_addr.sin_addr.s_addr)
+                break;
+            m_p->close(m_p->m_fd[0]);  // another local process
+        }
 
         // complete connect
         fd_set write_set;
