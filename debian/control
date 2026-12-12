@@ -6,7 +6,7 @@ Priority: extra
 Build-Depends: debhelper-compat (= 13),
 	pkg-config,
 	libyaz5-dev (>= 5.39.0),
-	libyazpp7-dev (>= 1.9.0),
+	libyazpp7-dev (>= 1.10.0),
 	libxslt1-dev,
 	libboost-dev,
 	libboost-system-dev,
@@ -61,7 +61,7 @@ Architecture: any
 Provides: libmetaproxy-dev
 Replaces: libmetaproxy-dev
 Depends: libmetaproxy6 (= ${source:Version}),
-	libyazpp7-dev (>= 1.5.2),
+	libyazpp7-dev (>= 1.10.0),
 	libxslt1-dev,
 	libboost-dev,
 	libboost-thread-dev,
