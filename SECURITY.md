@@ -9,7 +9,7 @@ Report them privately in one of these ways:
 
 - Use GitHub's private vulnerability reporting:
   the **Security** tab of this repository, then **Report a vulnerability**.
-- Email the security contacts: adam@indexdata.dk and jakub@indexdata.com.
+- Email the security contacts: adam@indexdata.com and jakub@indexdata.com.
 
 Please include:
 
