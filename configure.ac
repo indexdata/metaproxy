@@ -40,7 +40,7 @@ AC_CHECK_FUNCS([localtime_r getrlimit closefrom])
 USEMARCON_INIT
 
 ## YAZPP checks
-YAZPP_INIT([threads],[1.9.0])
+YAZPP_INIT([threads],[1.10.0])
 if test -z "$YAZPPLIB"; then
     AC_MSG_ERROR([YAZ++ development libraries missing])
 fi

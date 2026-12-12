@@ -416,7 +416,7 @@ nmake BARCH=x64 DEBUG=0 CPP=cl
    <section id="installation.windows.yazplusplus">
     <title>Building YAZ++</title>
     <para>
-     Use <ulink url="&url.yazplusplus;">YAZ++</ulink> version 1.9.0 or later.
+     Use <ulink url="&url.yazplusplus;">YAZ++</ulink> version 1.10.0 or later.
      Its makefile needs <command>sed</command> on <envar>PATH</envar> to generate
      <filename>zoom\zoom.h</filename>. Git for Windows supplies it in
      <filename>usr\bin</filename> below the Git installation directory.

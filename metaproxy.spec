@@ -15,7 +15,7 @@ BuildRequires: systemd-rpm-macros
 %else
 BuildRequires: systemd
 %endif
-BuildRequires: pkgconfig, libyaz5-devel >= 5.39.0, libyazpp7-devel >= 1.9.0
+BuildRequires: pkgconfig, libyaz5-devel >= 5.39.0, libyazpp7-devel >= 1.10.0
 BuildRequires: libxslt-devel, boost-devel
 Conflicts: cf-engine <= 2.12.5
 Packager: Adam Dickmeiss <adam@indexdata.dk>
@@ -42,7 +42,7 @@ Metaproxy documentation.
 %package -n libmetaproxy6
 Summary: Metaproxy library
 Group: Libraries
-Requires: libyazpp7 >= 1.9.0, libyaz5 >= 5.39.0
+Requires: libyazpp7 >= 1.10.0, libyaz5 >= 5.39.0
 
 %description -n libmetaproxy6
 The Metaproxy libraries.
@@ -50,7 +50,7 @@ The Metaproxy libraries.
 %package -n libmetaproxy6-devel
 Summary: Metaproxy development package
 Group: Development/Libraries
-Requires: libmetaproxy6 = %{version}, libyazpp7-devel, boost-devel
+Requires: libmetaproxy6 = %{version}, libyazpp7-devel >= 1.10.0, boost-devel
 Conflicts: libmetaproxy3-devel, libmetaproxy4-devel, libmetaproxy5-devel
 
 %description -n libmetaproxy6-devel
