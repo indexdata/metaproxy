@@ -18,7 +18,7 @@ BuildRequires: systemd
 BuildRequires: pkgconfig, libyaz5-devel >= 5.39.0, libyazpp7-devel >= 1.10.0
 BuildRequires: libxslt-devel, boost-devel
 Conflicts: cf-engine <= 2.12.5
-Packager: Adam Dickmeiss <adam@indexdata.dk>
+Packager: Adam Dickmeiss <adam@indexdata.com>
 URL: https://www.indexdata.com/metaproxy
 
 # Use systemd macros for safe scriptlets
