@@ -17,9 +17,9 @@ Build-Depends: debhelper-compat (= 13),
 Package: metaproxy
 Section: net
 Architecture: any
-Depends: ${shlibs:Depends}, libmetaproxy6 (= ${source:Version}), adduser
+Depends: ${shlibs:Depends}, libmetaproxy7 (= ${source:Version}), adduser
 Conflicts: cf-engine (<= 2.12.5)
-Provides: metaproxy6
+Provides: metaproxy7
 Description: Z39.50/SRU router (main executable)
  This is a universal router, proxy and encapsulated metasearcher
  for information retrieval protocols. It accepts, processes, interprets
@@ -29,7 +29,7 @@ Description: Z39.50/SRU router (main executable)
  .
  This package includes the main Metaproxy executable.
 
-Package: libmetaproxy6
+Package: libmetaproxy7
 Section: libs
 Architecture: any
 Depends: ${shlibs:Depends}
@@ -42,25 +42,25 @@ Description: Z39.50/SRU router (runtime)
  .
  This package includes the Metaproxy libraries.
 
-Package: libmetaproxy6-dbg
+Package: libmetaproxy7-dbg
 Section: debug
 Architecture: any
-Depends: libmetaproxy6 (= ${binary:Version}), ${misc:Depends}
-Description: debugging symbols for libmetaproxy6
+Depends: libmetaproxy7 (= ${binary:Version}), ${misc:Depends}
+Description: debugging symbols for libmetaproxy7
  This is a universal router, proxy and encapsulated metasearcher
  for information retrieval protocols. It accepts, processes, interprets
  and redirects requests from IR clients using standard protocols such as
  the binary ANSI/NISO Z39.50  and the information search and retrieval web
  service SRU as well as functioning as a limited HTTP server.
  .
- This package contains the debugging symbols for libmetaproxy6.
+ This package contains the debugging symbols for libmetaproxy7.
 
-Package: libmetaproxy6-dev
+Package: libmetaproxy7-dev
 Section: libdevel
 Architecture: any
 Provides: libmetaproxy-dev
 Replaces: libmetaproxy-dev
-Depends: libmetaproxy6 (= ${source:Version}),
+Depends: libmetaproxy7 (= ${source:Version}),
 	libyazpp7-dev (>= 1.10.0),
 	libxslt1-dev,
 	libboost-dev,
@@ -69,7 +69,8 @@ Depends: libmetaproxy6 (= ${source:Version}),
 	libboost-system-dev
 Conflicts: libmetaproxy-dev,
 	   libmetaproxy2-dev, libmetaproxy3-dev,
-	   libmetaproxy4-dev, libmetaproxy5-dev
+	   libmetaproxy4-dev, libmetaproxy5-dev,
+	   libmetaproxy6-dev
 Description: Z39.50/SRU router (development)
  This is a universal router, proxy and encapsulated metasearcher
  for information retrieval protocols. It accepts, processes, interprets

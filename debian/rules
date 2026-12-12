@@ -11,7 +11,7 @@ override_dh_auto_configure:
 	dh_auto_configure -- --with-yazpp=pkg --without-usemarcon
 
 override_dh_strip:
-	dh_strip --dbg-package=libmetaproxy6-dbg
+	dh_strip --dbg-package=libmetaproxy7-dbg
 
 override_dh_auto_install:
 	dh_auto_install
@@ -23,7 +23,7 @@ override_dh_auto_install:
 	cp rpm/metaproxy.sysconfig debian/tmp/etc/default/metaproxy
 
 override_dh_makeshlibs:
-	dh_makeshlibs -V 'libmetaproxy6 (>= 1.12.0)'
+	dh_makeshlibs -V 'libmetaproxy7 (>= 2.0.0)'
 
 override_dh_installchangelogs:
 	dh_installchangelogs NEWS
