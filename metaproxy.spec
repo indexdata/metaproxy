@@ -24,10 +24,10 @@ URL: https://www.indexdata.com/metaproxy
 # Use systemd macros for safe scriptlets
 %{?systemd_requires}
 
-Requires:  libmetaproxy6 = %{version}
+Requires:  libmetaproxy7 = %{version}
 Requires(post): shadow-utils
 Requires(preun): shadow-utils
-Provides: metaproxy6
+Provides: metaproxy7
 
 %description
 Metaproxy daemon.
@@ -39,21 +39,21 @@ Group: Documentation
 %description doc
 Metaproxy documentation.
 
-%package -n libmetaproxy6
+%package -n libmetaproxy7
 Summary: Metaproxy library
 Group: Libraries
 Requires: libyazpp7 >= 1.10.0, libyaz5 >= 5.39.0
 
-%description -n libmetaproxy6
+%description -n libmetaproxy7
 The Metaproxy libraries.
 
-%package -n libmetaproxy6-devel
+%package -n libmetaproxy7-devel
 Summary: Metaproxy development package
 Group: Development/Libraries
-Requires: libmetaproxy6 = %{version}, libyazpp7-devel >= 1.10.0, boost-devel
-Conflicts: libmetaproxy3-devel, libmetaproxy4-devel, libmetaproxy5-devel
+Requires: libmetaproxy7 = %{version}, libyazpp7-devel >= 1.10.0, boost-devel
+Conflicts: libmetaproxy3-devel, libmetaproxy4-devel, libmetaproxy5-devel, libmetaproxy6-devel
 
-%description -n libmetaproxy6-devel
+%description -n libmetaproxy7-devel
 Development libraries and include files for the Metaproxy package.
 
 %prep
@@ -74,7 +74,7 @@ rm -fr ${RPM_BUILD_ROOT}
 make install DESTDIR=${RPM_BUILD_ROOT}
 rm ${RPM_BUILD_ROOT}/%{_libdir}/*.la
 rm -f ${RPM_BUILD_ROOT}/%{_libdir}/metaproxy/*
-mkdir -p ${RPM_BUILD_ROOT}/%{_libdir}/metaproxy6/modules
+mkdir -p ${RPM_BUILD_ROOT}/%{_libdir}/metaproxy7/modules
 mkdir -p ${RPM_BUILD_ROOT}/etc/metaproxy/filters-enabled
 mkdir -p ${RPM_BUILD_ROOT}/etc/metaproxy/filters-available
 mkdir -p ${RPM_BUILD_ROOT}/etc/metaproxy/ports.d
@@ -92,16 +92,16 @@ install -m 644 rpm/metaproxy.logrotate  ${RPM_BUILD_ROOT}/etc/logrotate.d/metapr
 %clean
 rm -fr ${RPM_BUILD_ROOT}
 
-%files -n libmetaproxy6
+%files -n libmetaproxy7
 %doc README.md LICENSE NEWS
 %defattr(-,root,root)
 %{_libdir}/*.so.*
-%dir %{_libdir}/metaproxy6/modules
+%dir %{_libdir}/metaproxy7/modules
 
-%post -n libmetaproxy6 -p /sbin/ldconfig
-%postun -n libmetaproxy6 -p /sbin/ldconfig
+%post -n libmetaproxy7 -p /sbin/ldconfig
+%postun -n libmetaproxy7 -p /sbin/ldconfig
 
-%files -n libmetaproxy6-devel
+%files -n libmetaproxy7-devel
 %defattr(-,root,root)
 %{_includedir}/metaproxy
 %{_libdir}/pkgconfig/*.pc
