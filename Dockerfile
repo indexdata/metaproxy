@@ -13,10 +13,19 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
   git && \
   rm -rf /var/lib/apt/lists/*
 
+# The versions checked here are those configure requires. Raise them
+# together with configure.ac: that also changes this step, so a build
+# cache made with older packages is not used.
 RUN curl -sfSL https://ftp.indexdata.com/debian/indexdata.gpg -o /usr/share/keyrings/indexdata.gpg && \
     echo 'deb [signed-by=/usr/share/keyrings/indexdata.gpg] https://ftp.indexdata.com/debian trixie main' > /etc/apt/sources.list.d/indexdata.list && \
     apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libyazpp7-dev libyaz5-dev && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    for req in libyazpp7-dev:1.10.0 libyaz5-dev:5.39.0; do \
+      pkg=${req%%:*}; min=${req#*:}; \
+      ver=$(dpkg-query -W -f='${Version}' $pkg); \
+      dpkg --compare-versions "$ver" ge "$min" || \
+        { echo "$pkg $ver is installed; $min or later is required" >&2; exit 1; }; \
+    done
 
 COPY . metaproxy
 RUN cd metaproxy && ./buildconf.sh && \
