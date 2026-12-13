@@ -1,3 +1,100 @@
+--- 2.0.0 2026/12/13
+
+Bug fixes and API changes
+
+libmetaproxy has major version 7 (libmetaproxy.so.7). Modules must
+be rebuilt and are installed in lib/metaproxy7/modules.
+
+Require YAZ 5.39.0 or later and YAZ++ 1.10.0 or later.
+
+Package: the copy constructor and assignment are now private.
+Package::router no longer leaks the old route position, and
+copy_route of a package without a route no longer dereferences NULL.
+
+HTMLParser::Rep is now private.
+
+Pipe on Windows: bind to loopback on a port of the system's choice
+and accept only the expected connection. The port argument now only
+selects TCP.
+
+record_transform: use the reentrant record conversion APIs of YAZ.
+
+frontend_net: fix use-after-free in stat and http-req-max. Send
+pipelined HTTP responses in order and close cleanly. Initialize the
+receive limit of ports.
+
+multi: fix scan crashes. Check backend present responses and
+diagnostics, and advance the present position over skipped records.
+
+sort: fix crash and check present ranges.
+
+log: fix crashes on sort and unknown requests, and on an empty
+diagnostic list.
+
+limit: fix session leak and retrieve bypass. Keep the piggyback
+element set when limit caps a search.
+
+virt_db: keep unrelated result sets when choosing a backend.
+
+session_shared: wake waiters when a backend is removed and recount
+backends after waiting for a set. An expanded query from result set
+references may have at most 1000 Boolean operators (diagnostic 6).
+
+present_chunk, sru_z3950: bound the records collected.
+
+sru_z3950: fix SOAP handling of SRU responses and escape the
+default explain record.
+
+http_rewrite: rewriting is now linear in the size of a page, a
+pattern that matches the empty string no longer loops, and the
+Content-Length of a rewritten request is correct.
+
+http_rewrite1: check the response type.
+
+http_file: match the prefix on whole path segments.
+
+cql_rpn: free the CQL buffer when a query cannot be converted.
+
+backend_test: check the present range.
+
+http_rewrite: ignore SkipLink patterns that boost::regex rejects.
+
+Lock the session map in exist.
+
+Add Windows test suite support and build workflows for Windows
+(VS 2022) and FreeBSD.
+
+Configuration changes
+
+Existing configurations may need these changes:
+
+http_client: X-Metaproxy-Proxy is honored only when enabled. Set
+<proxy-header>true</proxy-header> if clients may choose the proxy
+with it. Every X-Metaproxy-Proxy header is removed before the
+request is sent.
+
+sru_z3950: SRU clients may name the target with x-target only when
+allowed. Set <allow-x-target>true</allow-x-target> to allow it.
+
+zoom: the client IP of a Z39.50 init is trusted only from listed
+proxies. List in trust_client_ip the proxies, such as a web server
+or an upstream metaproxy, whose client IP information may be
+trusted for IP authentication.
+
+virt_db: the new <max-backends> (default 10) limits the backend
+sessions of a client.
+
+auth_simple: with a user register, a session that has not
+authenticated is now closed instead of let through.
+
+frontend_net: a connection with more than 64 requests in progress,
+or more than 64 outstanding HTTP requests, is closed.
+
+cgi: a program that writes nothing for 60 seconds is ended, and
+one that has not exited a second after its output ends is ended
+too. Its whole process group is killed in both cases. The CGI child
+no longer inherits descriptors.
+
 --- 1.22.6 2026/11/11
 
 Declare dependencies for service account management.
