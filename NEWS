@@ -57,7 +57,7 @@ cql_rpn: free the CQL buffer when a query cannot be converted.
 
 backend_test: check the present range.
 
-html_parser: ignore SkipLink patterns that boost::regex rejects.
+http_rewrite: ignore SkipLink patterns that boost::regex rejects.
 
 Lock the session map in exist.
 
@@ -90,9 +90,10 @@ authenticated is now closed instead of let through.
 frontend_net: a connection with more than 64 requests in progress,
 or more than 64 outstanding HTTP requests, is closed.
 
-cgi: a program that writes nothing for 60 seconds is ended. The CGI
-child no longer inherits descriptors, and its process group is
-killed when the session ends.
+cgi: a program that writes nothing for 60 seconds is ended, and
+one that has not exited a second after its output ends is ended
+too. Its whole process group is killed in both cases. The CGI child
+no longer inherits descriptors.
 
 --- 1.22.6 2026/11/11
 
