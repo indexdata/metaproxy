@@ -20,7 +20,7 @@ BARCH = x64
 !ENDIF
 
 # Metaproxy version
-VERSION=2.0.0
+VERSION=2.0.1
 
 # YAZ and YAZ++ directories
 YAZ_DIR=..\..\yaz
