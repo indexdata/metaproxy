@@ -17,8 +17,8 @@ Build-Depends: debhelper-compat (= 13),
 Package: metaproxy
 Section: net
 Architecture: any
-Depends: ${shlibs:Depends}, libmetaproxy7 (= ${source:Version}), adduser
-Conflicts: cf-engine (<= 2.12.5)
+Depends: ${shlibs:Depends}, ${misc:Depends}, libmetaproxy7 (= ${source:Version}), adduser
+Breaks: cf-engine (<< 2.32.0)
 Provides: metaproxy7
 Description: Z39.50/SRU router (main executable)
  This is a universal router, proxy and encapsulated metasearcher
