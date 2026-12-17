@@ -12,6 +12,8 @@ EnvironmentFile=/etc/default/metaproxy
 Restart=on-abort
 KillMode=process
 ExecStart=/bin/sh -c "exec /usr/bin/metaproxy ${OPTIONS}"
+# SIGHUP only re-opens the log file (used by logrotate).
+# It does not reload the configuration or modules: use restart for that.
 ExecReload=kill -HUP $MAINPID
 
 [Install]
