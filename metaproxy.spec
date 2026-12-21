@@ -81,7 +81,6 @@ mkdir -p ${RPM_BUILD_ROOT}/etc/metaproxy/routes.d
 mkdir -p ${RPM_BUILD_ROOT}/etc/logrotate.d
 mkdir -p ${RPM_BUILD_ROOT}/etc/sysconfig
 mkdir -p ${RPM_BUILD_ROOT}/usr/lib/systemd/system
-mkdir -p ${RPM_BUILD_ROOT}/var/lib/metaproxy
 install -m 644 rpm/metaproxy.xml ${RPM_BUILD_ROOT}/etc/metaproxy/metaproxy.xml
 install -m 644 rpm/metaproxy.user ${RPM_BUILD_ROOT}/etc/metaproxy/metaproxy.user
 install -m 644 rpm/metaproxy.service ${RPM_BUILD_ROOT}/usr/lib/systemd/system/metaproxy.service
@@ -129,7 +128,6 @@ rm -fr ${RPM_BUILD_ROOT}
 %dir /etc/metaproxy/routes.d
 %config(noreplace) /etc/logrotate.d/metaproxy
 %config(noreplace) /etc/sysconfig/metaproxy
-%dir %attr(0755,metaproxy,metaproxy) /var/lib/metaproxy
 
 %pre
 getent group metaproxy >/dev/null || groupadd -r metaproxy
@@ -139,6 +137,12 @@ getent passwd metaproxy >/dev/null || \
 exit 0
 
 %post
+# Not packaged as a directory: RPM would reset the owner and mode of an existing
+# home on every upgrade. Existing directories are left alone.
+if [ ! -d /var/lib/metaproxy ]; then
+    install -d -o metaproxy -g metaproxy -m 755 /var/lib/metaproxy
+fi
+
 # Safe systemd handling (won't fail in containers)
 %systemd_post metaproxy.service
 
