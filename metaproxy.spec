@@ -26,7 +26,6 @@ URL: https://www.indexdata.com/metaproxy
 
 Requires:  libmetaproxy7 = %{version}
 Requires(post): shadow-utils
-Requires(preun): shadow-utils
 Provides: metaproxy7
 
 %description
@@ -158,16 +157,6 @@ fi
 %preun
 %systemd_preun metaproxy.service
 
-# In %preun, $1 is 0 on uninstall and 1 on upgrade; only remove user/home on uninstall.
-if [ $1 -eq 0 ]; then
-    . /etc/metaproxy/metaproxy.user 2>/dev/null || :
-    if [ -n "$SERVER_HOME" ] && [ -d "$SERVER_HOME" ]; then
-        rm -rf "$SERVER_HOME" || :
-    fi
-    if [ -n "$SERVER_USER" ]; then
-        userdel "$SERVER_USER" 2>/dev/null || :
-    fi
-fi
 
 %postun
 %systemd_postun_with_restart metaproxy.service
