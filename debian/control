@@ -2,7 +2,7 @@ Source: metaproxy
 Section: devel
 Standards-Version: 3.6.2
 Maintainer: Adam Dickmeiss <adam@indexdata.com>
-Priority: extra
+Priority: optional
 Build-Depends: debhelper-compat (= 13),
 	pkg-config,
 	libyaz5-dev (>= 5.39.0),
@@ -32,7 +32,7 @@ Description: Z39.50/SRU router (main executable)
 Package: libmetaproxy7
 Section: libs
 Architecture: any
-Depends: ${shlibs:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}
 Description: Z39.50/SRU router (runtime)
  This is a universal router, proxy and encapsulated metasearcher
  for information retrieval protocols. It accepts, processes, interprets
@@ -60,7 +60,8 @@ Section: libdevel
 Architecture: any
 Provides: libmetaproxy-dev
 Replaces: libmetaproxy-dev
-Depends: libmetaproxy7 (= ${source:Version}),
+Depends: ${misc:Depends},
+	libmetaproxy7 (= ${source:Version}),
 	libyazpp7-dev (>= 1.10.0),
 	libxslt1-dev,
 	libboost-dev,
@@ -83,6 +84,7 @@ Description: Z39.50/SRU router (development)
 Package: metaproxy-doc
 Section: doc
 Architecture: all
+Depends: ${misc:Depends}
 Description: Z39.50/SRU router (documentation)
  This is a universal router, proxy and encapsulated metasearcher
  for information retrieval protocols. It accepts, processes, interprets
