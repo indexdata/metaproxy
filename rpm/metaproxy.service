@@ -6,11 +6,10 @@ Documentation=man:metaproxy(1)
 After=network.target
 
 [Service]
-Type=exec
+Type=simple
 EnvironmentFile=/etc/metaproxy/metaproxy.user
 EnvironmentFile=/etc/sysconfig/metaproxy
-Restart=on-abort
-KillMode=process
+Restart=on-abnormal
 ExecStart=/bin/sh -c "exec /usr/bin/metaproxy ${OPTIONS}"
 # SIGHUP only re-opens the log file (used by logrotate).
 # It does not reload the configuration or modules: use restart for that.

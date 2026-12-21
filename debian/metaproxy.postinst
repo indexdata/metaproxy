@@ -2,52 +2,21 @@
 
 set -e
 
-case "$1" in
-    configure)
-    . /etc/metaproxy/metaproxy.user
-
-    # remove old init.d script if existing
-    if [ -f /etc/init.d/metaproxy ]; then
-        rm -f /etc/init.d/metaproxy
+if [ "$1" = "configure" ]; then
+    # metaproxy runs as metaproxy (-u in /etc/default/metaproxy, user
+    # from /etc/metaproxy/metaproxy.user). An existing home directory
+    # is left alone.
+    if ! getent group metaproxy >/dev/null; then
+        addgroup --system --quiet metaproxy
     fi
-    # create group if not existing
-    if ! getent group | grep -q "^$SERVER_GROUP:" ; then
-        echo -n "Adding group $SERVER_GROUP.."
-        addgroup --quiet --system $SERVER_GROUP 2>/dev/null ||true
-        echo "..done"
+    if ! getent passwd metaproxy >/dev/null; then
+        adduser --system --ingroup metaproxy --home /var/lib/metaproxy \
+            --no-create-home --quiet metaproxy
     fi
-    # create homedir if not existing
-    test -d $SERVER_HOME || mkdir $SERVER_HOME
-
-    # create user if not existing
-    if ! getent passwd | grep -q "^$SERVER_USER:"; then
-        echo -n "Adding system user $SERVER_USER.."
-        adduser --quiet \
-            --system \
-            --ingroup $SERVER_GROUP \
-            --no-create-home \
-            --disabled-password \
-            $SERVER_USER 2>/dev/null || true
-        echo "..done"
+    if [ ! -d /var/lib/metaproxy ]; then
+        install -d -o metaproxy -g metaproxy -m 755 /var/lib/metaproxy
     fi
-    # adjust passwd entry
-    usermod -c "$SERVER_NAME" \
-        -d $SERVER_HOME   \
-        -g $SERVER_GROUP  \
-        $SERVER_USER
-
-    # adjust file and directory permissions
-    if ! dpkg-statoverride --list $SERVER_HOME >/dev/null
-    then
-        chown -R $SERVER_USER:adm $SERVER_HOME
-        chmod u=rwx,g=rxs,o= $SERVER_HOME
-    fi
-    # reload systemd daemon if systemd is used
-    if [ -d /run/systemd/system ]; then
-        systemctl daemon-reload || true
-    fi
-    ;;
-esac
+fi
 
 #DEBHELPER#
 

@@ -25,3 +25,4 @@ metaproxy-config
 build
 deb-src
 metaproxy.pc
+debian/copyright

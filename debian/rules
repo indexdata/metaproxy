@@ -28,7 +28,12 @@ override_dh_makeshlibs:
 override_dh_installchangelogs:
 	dh_installchangelogs NEWS
 
-override_dh_installdocs:
+# debian/mk-copyright.sh is also run by id-mk-deb-src.sh (git-tools)
+# for the source package.
+debian/copyright: debian/mk-copyright.sh README.md LICENSE
+	sh debian/mk-copyright.sh
+
+override_dh_installdocs: debian/copyright
 	dh_installdocs -A README.md
 
 override_dh_installsystemd:
