@@ -14,7 +14,7 @@ if [ "$1" = "configure" ]; then
             --no-create-home --quiet metaproxy
     fi
     if [ ! -d /var/lib/metaproxy ]; then
-        install -d -o metaproxy -g adm -m 2750 /var/lib/metaproxy
+        install -d -o metaproxy -g metaproxy -m 755 /var/lib/metaproxy
     fi
 fi
 
