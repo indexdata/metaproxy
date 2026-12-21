@@ -25,7 +25,7 @@ URL: https://www.indexdata.com/metaproxy
 %{?systemd_requires}
 
 Requires:  libmetaproxy7 = %{version}
-Requires(post): shadow-utils
+Requires(pre): shadow-utils
 Provides: metaproxy7
 
 %description
@@ -79,9 +79,9 @@ mkdir -p ${RPM_BUILD_ROOT}/etc/metaproxy/filters-available
 mkdir -p ${RPM_BUILD_ROOT}/etc/metaproxy/ports.d
 mkdir -p ${RPM_BUILD_ROOT}/etc/metaproxy/routes.d
 mkdir -p ${RPM_BUILD_ROOT}/etc/logrotate.d
-mkdir -p ${RPM_BUILD_ROOT}/etc/init.d
 mkdir -p ${RPM_BUILD_ROOT}/etc/sysconfig
 mkdir -p ${RPM_BUILD_ROOT}/usr/lib/systemd/system
+mkdir -p ${RPM_BUILD_ROOT}/var/lib/metaproxy
 install -m 644 rpm/metaproxy.xml ${RPM_BUILD_ROOT}/etc/metaproxy/metaproxy.xml
 install -m 644 rpm/metaproxy.user ${RPM_BUILD_ROOT}/etc/metaproxy/metaproxy.user
 install -m 644 rpm/metaproxy.service ${RPM_BUILD_ROOT}/usr/lib/systemd/system/metaproxy.service
@@ -120,6 +120,7 @@ rm -fr ${RPM_BUILD_ROOT}
 %{_mandir}/man3/*
 %{_mandir}/man1/metaproxy.*
 /usr/lib/systemd/system/metaproxy.service
+%dir /etc/metaproxy
 %config(noreplace) /etc/metaproxy/metaproxy.xml
 %config /etc/metaproxy/metaproxy.user
 %dir /etc/metaproxy/filters-available
@@ -128,35 +129,21 @@ rm -fr ${RPM_BUILD_ROOT}
 %dir /etc/metaproxy/routes.d
 %config(noreplace) /etc/logrotate.d/metaproxy
 %config(noreplace) /etc/sysconfig/metaproxy
+%dir %attr(0755,metaproxy,metaproxy) /var/lib/metaproxy
+
+%pre
+getent group metaproxy >/dev/null || groupadd -r metaproxy
+getent passwd metaproxy >/dev/null || \
+    useradd -r -g metaproxy -d /var/lib/metaproxy -s /sbin/nologin \
+    -c "Metaproxy user" metaproxy
+exit 0
 
 %post
-. /etc/metaproxy/metaproxy.user 2>/dev/null
-
-# Ensure group exists
-if [ -n "$SERVER_GROUP" ] && ! getent group | grep -q "^$SERVER_GROUP:" ; then
-    groupadd -r "$SERVER_GROUP" 2>/dev/null
-fi
-
-# Ensure user exists
-if [ -n "$SERVER_USER" ] && ! getent passwd | grep -q "^$SERVER_USER:" ; then
-    useradd -r -s /sbin/nologin -c "${SERVER_NAME:-Metaproxy}" \
-        -d "${SERVER_HOME:-/var/lib/metaproxy}" \
-        -g "${SERVER_GROUP:-metaproxy}" \
-        "$SERVER_USER" || true
-fi
-
-# Ensure home directory exists
-if [ -n "$SERVER_HOME" ] && [ -n "$SERVER_USER" ] && [ -n "$SERVER_GROUP" ] && [ ! -d "$SERVER_HOME" ]; then
-    mkdir -p "$SERVER_HOME" || :
-    chown "$SERVER_USER:$SERVER_GROUP" "$SERVER_HOME" 2>/dev/null || :
-fi
-
 # Safe systemd handling (won't fail in containers)
 %systemd_post metaproxy.service
 
 %preun
 %systemd_preun metaproxy.service
-
 
 %postun
 %systemd_postun_with_restart metaproxy.service
