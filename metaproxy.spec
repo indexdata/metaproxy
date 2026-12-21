@@ -17,7 +17,7 @@ BuildRequires: systemd
 %endif
 BuildRequires: pkgconfig, libyaz5-devel >= 5.39.0, libyazpp7-devel >= 1.10.0
 BuildRequires: libxslt-devel, boost-devel
-Conflicts: cf-engine <= 2.12.5
+Conflicts: cf-engine < 2.32.0
 Packager: Adam Dickmeiss <adam@indexdata.com>
 URL: https://www.indexdata.com/metaproxy
 
