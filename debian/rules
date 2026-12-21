@@ -28,7 +28,13 @@ override_dh_makeshlibs:
 override_dh_installchangelogs:
 	dh_installchangelogs NEWS
 
+# debian/copyright is made from the copyright notice in README.md and
+# LICENSE, so the year is kept in one place.
 override_dh_installdocs:
+	sed -n '/^Copyright/,/LICENSE for details/p' README.md > debian/copyright
+	grep -q '^Copyright' debian/copyright
+	echo >> debian/copyright
+	cat LICENSE >> debian/copyright
 	dh_installdocs -A README.md
 
 override_dh_installsystemd:
