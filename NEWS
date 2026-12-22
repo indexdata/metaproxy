@@ -1,3 +1,16 @@
+--- 2.0.2 2026/12/22
+
+Packaging: removing or purging the package no longer deletes the
+metaproxy user, group or /var/lib/metaproxy; the user and home are
+created only if missing. Debian and RPM now agree on user handling,
+logrotate (log follows the service user; reload only when active),
+the systemd unit and the cf-engine (< 2.32.0) conflict.
+
+metaproxy.service: drop KillMode=process, so CGI children are stopped
+with the service; Restart=on-abnormal, Type=simple.
+
+Debian: add debian/copyright; remove the old init script conffile.
+
 --- 2.0.1 2026/12/17
 
 Debian: maintainer scripts use debhelper's systemd handling, so
